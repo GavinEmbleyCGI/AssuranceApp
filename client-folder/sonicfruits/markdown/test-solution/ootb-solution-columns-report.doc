@@ -1,0 +1,534 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>Test Solution OOTB Solution Column Review</title>
+    <style>
+      body { font-family: "Segoe UI", Arial, sans-serif; color: #1f2933; line-height: 1.4; }
+      h1 { font-size: 24pt; margin-bottom: 6pt; }
+      h2 { font-size: 16pt; margin-top: 18pt; border-bottom: 1px solid #d8dde6; padding-bottom: 4pt; }
+      h3 { font-size: 12pt; margin-top: 12pt; }
+      p, li { font-size: 10.5pt; }
+      table { border-collapse: collapse; width: 100%; margin: 8pt 0 14pt; }
+      th, td { border: 1px solid #b8c0cc; padding: 5pt; vertical-align: top; font-size: 9.5pt; }
+      th { background: #f2f4f7; text-align: left; }
+      code { font-family: Consolas, monospace; }
+      .lookup { color: #b42318; font-weight: 700; }
+      .number { text-align: right; }
+      .meta { color: #667085; }
+      .subgrid th { background: #eef4ff; }
+    </style>
+  </head>
+  <body>
+    <h1>Test Solution OOTB Solution Column Review</h1>
+    <p class="meta">Environment/client: sonicfruits<br>
+    Solution unique name: TestSolution<br>
+    Generated on: 2026-06-19T13:10:49.055Z</p>
+
+    <h2>Summary</h2>
+    <table>
+      <thead><tr><th>Measure</th><th>Count</th></tr></thead>
+      <tbody><tr><td>Tables reviewed</td><td class="number">5</td></tr><tr><td>Tables with OOTB columns in scope</td><td class="number">2</td></tr><tr><td>OOTB columns found</td><td class="number">44</td></tr><tr><td>Lookup-like OOTB columns found</td><td class="number">8</td></tr><tr><td>Included relationships linked to lookup fields</td><td class="number">8</td></tr><tr><td>OOTB columns with selected-solution dependency items</td><td class="number">9</td></tr><tr><td>Selected-solution dependency items</td><td class="number">10</td></tr></tbody>
+    </table>
+    <p>Field types are highlighted by category. Lookup-like field types are highlighted in red.</p>
+    <p>Dependency subgrids list selected-solution components that Dataverse reports as depending on the OOTB column.</p>
+
+    <h2>Account (<code>account</code>)</h2>
+        <ul>
+          <li>Table type: OOTB Dataverse table</li>
+          <li>Table component behavior: Root behavior 2</li>
+          <li>OOTB columns in scope: 12</li>
+        </ul>
+        <table>
+          <thead>
+            <tr>
+              <th>Column</th>
+              <th>Display Name</th>
+              <th>Field Type</th>
+              <th>Required Level</th>
+              <th>Inclusion</th>
+              <th>Dependency Items</th>
+              <th>Included Relationship(s)</th>
+            </tr>
+          </thead>
+          <tbody><tr>
+          <td><code>address1_addresstypecode</code></td>
+          <td>Billing Address: Address Type</td>
+          <td><span style="color:#6941c6;font-weight:700">Choice field (Picklist)</span></td>
+          <td>None</td>
+          <td>explicit column component</td>
+          <td class="number">1</td>
+          <td></td>
+        </tr><tr>
+          <td><code>address1_city</code></td>
+          <td>Billing Address: City</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>None</td>
+          <td>explicit column component</td>
+          <td class="number">1</td>
+          <td></td>
+        </tr><tr>
+          <td><code>address1_composite</code></td>
+          <td>Billing Address</td>
+          <td><span style="color:#067647;font-weight:700">Multiple lines of text field (Memo)</span></td>
+          <td>None</td>
+          <td>explicit column component</td>
+          <td class="number">1</td>
+          <td></td>
+        </tr><tr>
+          <td><code>address1_country</code></td>
+          <td>Billing Address: Country/Region</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>None</td>
+          <td>explicit column component</td>
+          <td class="number">1</td>
+          <td></td>
+        </tr><tr>
+          <td><code>address1_county</code></td>
+          <td>Billing Address: County</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>None</td>
+          <td>explicit column component</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>address1_line1</code></td>
+          <td>Billing Address: Street 1</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>None</td>
+          <td>explicit column component</td>
+          <td class="number">2</td>
+          <td></td>
+        </tr><tr>
+          <td><code>address1_line2</code></td>
+          <td>Billing Address: Street 2</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>None</td>
+          <td>explicit column component</td>
+          <td class="number">1</td>
+          <td></td>
+        </tr><tr>
+          <td><code>address1_line3</code></td>
+          <td>Billing Address: Street 3</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>None</td>
+          <td>explicit column component</td>
+          <td class="number">1</td>
+          <td></td>
+        </tr><tr>
+          <td><code>address1_name</code></td>
+          <td>Billing Address: Name</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>None</td>
+          <td>explicit column component</td>
+          <td class="number">1</td>
+          <td></td>
+        </tr><tr>
+          <td><code>address1_postofficebox</code></td>
+          <td>Billing Address: Post Office Box</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>None</td>
+          <td>explicit column component</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>address1_stateorprovince</code></td>
+          <td>Billing Address: County/State/Province</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>None</td>
+          <td>explicit column component</td>
+          <td class="number">1</td>
+          <td></td>
+        </tr><tr>
+          <td><code>address2_stateorprovince</code></td>
+          <td>Billing Address: County/State/Province</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>None</td>
+          <td>explicit column component</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr></tbody>
+        </table>
+        <h3>Dependency Items</h3>
+    <table class="subgrid">
+      <thead>
+        <tr>
+          <th>OOTB Column</th>
+          <th>Dependent Item</th>
+          <th>Component Type</th>
+          <th>Developed Evidence</th>
+          <th>Managed</th>
+          <th>Dependency Type</th>
+          <th>Object ID</th>
+        </tr>
+      </thead>
+      <tbody><tr>
+        <td><code>address1_addresstypecode</code></td>
+        <td>Information<br><span class="meta">Table: account</span></td>
+        <td>System Form</td>
+        <td>Selected solution component</td>
+        <td>Managed</td>
+        <td>Published</td>
+        <td><code>b053a39a-041a-4356-acef-ddf00182762b</code></td>
+      </tr><tr>
+        <td><code>address1_city</code></td>
+        <td>Information<br><span class="meta">Table: account</span></td>
+        <td>System Form</td>
+        <td>Selected solution component</td>
+        <td>Managed</td>
+        <td>Published</td>
+        <td><code>b053a39a-041a-4356-acef-ddf00182762b</code></td>
+      </tr><tr>
+        <td><code>address1_composite</code></td>
+        <td>Account<br><span class="meta">Table: account</span></td>
+        <td>System Form</td>
+        <td>Selected solution component</td>
+        <td>Managed</td>
+        <td>Published</td>
+        <td><code>8448b78f-8f42-454e-8e2a-f8196b0419af</code></td>
+      </tr><tr>
+        <td><code>address1_country</code></td>
+        <td>Information<br><span class="meta">Table: account</span></td>
+        <td>System Form</td>
+        <td>Selected solution component</td>
+        <td>Managed</td>
+        <td>Published</td>
+        <td><code>b053a39a-041a-4356-acef-ddf00182762b</code></td>
+      </tr><tr>
+        <td><code>address1_line1</code></td>
+        <td>Account | Credit Available<br><span class="meta">Primary table: none</span></td>
+        <td>Workflow / Flow</td>
+        <td>Unmanaged selected solution component</td>
+        <td>Unmanaged</td>
+        <td>Published</td>
+        <td><code>cf1cf8d7-e255-f111-a824-6045bd0bf550</code></td>
+      </tr><tr>
+        <td><code>address1_line1</code></td>
+        <td>Information<br><span class="meta">Table: account</span></td>
+        <td>System Form</td>
+        <td>Selected solution component</td>
+        <td>Managed</td>
+        <td>Published</td>
+        <td><code>b053a39a-041a-4356-acef-ddf00182762b</code></td>
+      </tr><tr>
+        <td><code>address1_line2</code></td>
+        <td>Information<br><span class="meta">Table: account</span></td>
+        <td>System Form</td>
+        <td>Selected solution component</td>
+        <td>Managed</td>
+        <td>Published</td>
+        <td><code>b053a39a-041a-4356-acef-ddf00182762b</code></td>
+      </tr><tr>
+        <td><code>address1_line3</code></td>
+        <td>Information<br><span class="meta">Table: account</span></td>
+        <td>System Form</td>
+        <td>Selected solution component</td>
+        <td>Managed</td>
+        <td>Published</td>
+        <td><code>b053a39a-041a-4356-acef-ddf00182762b</code></td>
+      </tr><tr>
+        <td><code>address1_name</code></td>
+        <td>Information<br><span class="meta">Table: account</span></td>
+        <td>System Form</td>
+        <td>Selected solution component</td>
+        <td>Managed</td>
+        <td>Published</td>
+        <td><code>b053a39a-041a-4356-acef-ddf00182762b</code></td>
+      </tr><tr>
+        <td><code>address1_stateorprovince</code></td>
+        <td>Information<br><span class="meta">Table: account</span></td>
+        <td>System Form</td>
+        <td>Selected solution component</td>
+        <td>Managed</td>
+        <td>Published</td>
+        <td><code>b053a39a-041a-4356-acef-ddf00182762b</code></td>
+      </tr></tbody>
+    </table><h2>Ribbon Messages (<code>ge_ribbonmessages</code>)</h2>
+        <ul>
+          <li>Table type: Custom table</li>
+          <li>Table component behavior: Includes subcomponents</li>
+          <li>OOTB columns in scope: 32</li>
+        </ul>
+        <table>
+          <thead>
+            <tr>
+              <th>Column</th>
+              <th>Display Name</th>
+              <th>Field Type</th>
+              <th>Required Level</th>
+              <th>Inclusion</th>
+              <th>Dependency Items</th>
+              <th>Included Relationship(s)</th>
+            </tr>
+          </thead>
+          <tbody><tr>
+          <td><code>createdby</code></td>
+          <td>Created By</td>
+          <td><span style="color:#b42318;font-weight:700">Lookup field (Lookup)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td>lk_ge_ribbonmessages_createdby (ge_ribbonmessages.createdby -&gt; systemuser.systemuserid; included via table subcomponents)</td>
+        </tr><tr>
+          <td><code>createdbyname</code></td>
+          <td>createdbyname</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>createdbyyominame</code></td>
+          <td>createdbyyominame</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>SystemRequired</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>createdon</code></td>
+          <td>Created On</td>
+          <td><span style="color:#a15c00;font-weight:700">Date/time field (DateTime)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>createdonbehalfby</code></td>
+          <td>Created By (Delegate)</td>
+          <td><span style="color:#b42318;font-weight:700">Lookup field (Lookup)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td>lk_ge_ribbonmessages_createdonbehalfby (ge_ribbonmessages.createdonbehalfby -&gt; systemuser.systemuserid; included via table subcomponents)</td>
+        </tr><tr>
+          <td><code>createdonbehalfbyname</code></td>
+          <td>createdonbehalfbyname</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>createdonbehalfbyyominame</code></td>
+          <td>createdonbehalfbyyominame</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>SystemRequired</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>ge_ribbonmessagesid</code></td>
+          <td>Ribbon Messages</td>
+          <td><span style="color:#067647;font-weight:700">Unique identifier field (Uniqueidentifier)</span></td>
+          <td>SystemRequired</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>importsequencenumber</code></td>
+          <td>Import Sequence Number</td>
+          <td><span style="color:#175cd3;font-weight:700">Whole number field (Integer)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>modifiedby</code></td>
+          <td>Modified By</td>
+          <td><span style="color:#b42318;font-weight:700">Lookup field (Lookup)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td>lk_ge_ribbonmessages_modifiedby (ge_ribbonmessages.modifiedby -&gt; systemuser.systemuserid; included via table subcomponents)</td>
+        </tr><tr>
+          <td><code>modifiedbyname</code></td>
+          <td>modifiedbyname</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>modifiedbyyominame</code></td>
+          <td>modifiedbyyominame</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>SystemRequired</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>modifiedon</code></td>
+          <td>Modified On</td>
+          <td><span style="color:#a15c00;font-weight:700">Date/time field (DateTime)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>modifiedonbehalfby</code></td>
+          <td>Modified By (Delegate)</td>
+          <td><span style="color:#b42318;font-weight:700">Lookup field (Lookup)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td>lk_ge_ribbonmessages_modifiedonbehalfby (ge_ribbonmessages.modifiedonbehalfby -&gt; systemuser.systemuserid; included via table subcomponents)</td>
+        </tr><tr>
+          <td><code>modifiedonbehalfbyname</code></td>
+          <td>modifiedonbehalfbyname</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>modifiedonbehalfbyyominame</code></td>
+          <td>modifiedonbehalfbyyominame</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>SystemRequired</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>overriddencreatedon</code></td>
+          <td>Record Created On</td>
+          <td><span style="color:#a15c00;font-weight:700">Date/time field (DateTime)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>ownerid</code></td>
+          <td>Owner</td>
+          <td><span style="color:#b42318;font-weight:700">Owner lookup field (Owner)</span></td>
+          <td>SystemRequired</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td>owner_ge_ribbonmessages (ge_ribbonmessages.ownerid -&gt; owner.ownerid; included via table subcomponents)</td>
+        </tr><tr>
+          <td><code>owneridname</code></td>
+          <td>owneridname</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>SystemRequired</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>owneridtype</code></td>
+          <td>owneridtype</td>
+          <td><span style="color:#067647;font-weight:700">Entity name field (EntityName)</span></td>
+          <td>SystemRequired</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>owneridyominame</code></td>
+          <td>owneridyominame</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>SystemRequired</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>owningbusinessunit</code></td>
+          <td>Owning Business Unit</td>
+          <td><span style="color:#b42318;font-weight:700">Lookup field (Lookup)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td>business_unit_ge_ribbonmessages (ge_ribbonmessages.owningbusinessunit -&gt; businessunit.businessunitid; included via table subcomponents)</td>
+        </tr><tr>
+          <td><code>owningbusinessunitname</code></td>
+          <td>owningbusinessunitname</td>
+          <td><span style="color:#067647;font-weight:700">Single line of text field (String)</span></td>
+          <td>SystemRequired</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>owningteam</code></td>
+          <td>Owning Team</td>
+          <td><span style="color:#b42318;font-weight:700">Lookup field (Lookup)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td>team_ge_ribbonmessages (ge_ribbonmessages.owningteam -&gt; team.teamid; included via table subcomponents)</td>
+        </tr><tr>
+          <td><code>owninguser</code></td>
+          <td>Owning User</td>
+          <td><span style="color:#b42318;font-weight:700">Lookup field (Lookup)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td>user_ge_ribbonmessages (ge_ribbonmessages.owninguser -&gt; systemuser.systemuserid; included via table subcomponents)</td>
+        </tr><tr>
+          <td><code>statecode</code></td>
+          <td>Status</td>
+          <td><span style="color:#6941c6;font-weight:700">State field (State)</span></td>
+          <td>SystemRequired</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>statecodename</code></td>
+          <td>statecodename</td>
+          <td><span style="color:#067647;font-weight:700">Virtual field (Virtual)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>statuscode</code></td>
+          <td>Status Reason</td>
+          <td><span style="color:#6941c6;font-weight:700">Status field (Status)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>statuscodename</code></td>
+          <td>statuscodename</td>
+          <td><span style="color:#067647;font-weight:700">Virtual field (Virtual)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>timezoneruleversionnumber</code></td>
+          <td>Time Zone Rule Version Number</td>
+          <td><span style="color:#175cd3;font-weight:700">Whole number field (Integer)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>utcconversiontimezonecode</code></td>
+          <td>UTC Conversion Time Zone Code</td>
+          <td><span style="color:#175cd3;font-weight:700">Whole number field (Integer)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr><tr>
+          <td><code>versionnumber</code></td>
+          <td>Version Number</td>
+          <td><span style="color:#175cd3;font-weight:700">Whole number field (BigInt)</span></td>
+          <td>None</td>
+          <td>included via table subcomponents</td>
+          <td class="number">0</td>
+          <td></td>
+        </tr></tbody>
+        </table>
+        <h3>Dependency Items</h3><p>No selected-solution dependency items were returned for these OOTB columns.</p>
+
+    <h2>Source</h2>
+    <ul>
+      <li>Data source: Dataverse Web API and solution component metadata</li>
+      <li>OOTB column rule: <code>IsCustomAttribute === false</code></li>
+      <li>Lookup-like field rule: <code>Lookup</code>, <code>Customer</code>, <code>Owner</code>, or <code>PartyList</code> attribute type</li>
+      <li>Dependency item rule: Dataverse dependency records where the OOTB column is the required component and the dependent component is included in the selected solution</li>
+      <li>Raw secrets included: No</li>
+    </ul>
+    
+  </body>
+</html>

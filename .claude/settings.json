@@ -1,0 +1,44 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(sa-arm:*)",
+      "Bash(sa-pp:*)",
+      "Bash(sa-la:*)",
+      "Bash(sa-eid:*)",
+      "Bash(sa-mc:*)",
+      "Bash(sa-cr:*)",
+      "Bash(sa-def:*)",
+      "Bash(sa-sql:*)",
+      "Bash(sa-ado:*)",
+      "Read(reports/**)",
+      "Write(reports/**)"
+    ],
+    "deny": [
+      "Bash(*)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/.arm-cache/**)",
+      "Read(**/.la-cache/**)",
+      "Read(**/.pp-cache/**)",
+      "Read(**/.eid-cache/**)",
+      "Read(**/.mc-cache/**)",
+      "Read(**/.cr-cache/**)",
+      "Read(**/.def-cache/**)",
+      "Read(**/.sql-cache/**)",
+      "Read(**/.ado-cache/**)",
+      "Read(**/install.ps1)",
+      "Read(**/update-skills.ps1)",
+      "Write(**/.env)",
+      "Write(**/.env.*)",
+      "Write(**/.arm-cache/**)",
+      "Write(**/.la-cache/**)",
+      "Write(**/.pp-cache/**)",
+      "Write(**/.eid-cache/**)",
+      "Write(**/.mc-cache/**)",
+      "Write(**/.cr-cache/**)",
+      "Write(**/.def-cache/**)",
+      "Write(**/.sql-cache/**)",
+      "Write(**/.ado-cache/**)"
+    ]
+  }
+}

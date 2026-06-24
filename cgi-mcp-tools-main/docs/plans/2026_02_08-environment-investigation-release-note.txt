@@ -1,0 +1,85 @@
+Environment Investigation Tools v2 - Beta Available
+====================================================
+Package: @mcp-consultant-tools/powerplatform@27.0.0-beta.1
+
+New and improved tools for auditing PowerPlatform environments.
+Use these to verify service endpoints, flows, and environment variables
+are correctly configured and pointing at the right environment.
+
+
+WHAT'S NEW
+----------
+
+1. get-env-variables (NEW)
+   Query all environment variables in a Dataverse environment.
+   Optionally validate that URL-type variables point at the correct environment.
+   Sensitive values (secrets, keys, connection strings) are automatically masked.
+
+2. get-service-endpoints (IMPROVED)
+   Now supports URL validation - pass in expected URL patterns and the tool
+   flags any endpoints not matching. Cleaner output with summary/full modes.
+
+3. analyze-flow-complexity (IMPROVED)
+   Now extracts every URL called by each flow (including resolved env variables).
+   Detects hardcoded client secrets and API keys in flow definitions.
+
+4. gen-integration-audit (IMPROVED)
+   Combined report covering endpoints, flows, env vars, webhooks, and plugins.
+   No more truncated tables. New sections: Diverging URLs, Security Warnings,
+   Environment Variables, and All URL References.
+   Supports summary/full output modes to manage context window size.
+
+5. Bug Fix: Contract type mapping was incorrect for service endpoints
+   (codes 2-9 were mismatched). Now matches Dataverse schema.
+
+
+MCP SERVER CONFIGURATION
+------------------------
+
+Add this to your claude_desktop_config.json or .mcp.json:
+
+{
+  "mcpServers": {
+    "powerplatform": {
+      "command": "npx",
+      "args": ["-y", "--package=@mcp-consultant-tools/powerplatform@27.0.0-beta.1", "mcp-consultant-tools-powerplatform"],
+      "env": {
+        "POWERPLATFORM_URL": "https://yourorg.crm4.dynamics.com",
+        "POWERPLATFORM_CLIENT_ID": "your-client-id",
+        "POWERPLATFORM_TENANT_ID": "your-tenant-id",
+        "POWERPLATFORM_CLIENT_SECRET": "your-client-secret"
+      }
+    }
+  }
+}
+
+
+PROMPTS TO TRY
+--------------
+
+Quick environment health check:
+  "Run a full integration audit of this environment with outputFormat summary"
+
+Verify environment URLs are correct (replace with your client/env patterns):
+  "Run gen-integration-audit with requiredUrlStrings ['dev-aop', 'aop-dev'] and outputFormat summary"
+
+Check just the service endpoints:
+  "Call get-service-endpoints with requiredUrlStrings ['dev-aop', 'aop-dev']"
+
+List all environment variables and flag wrong URLs:
+  "Call get-env-variables with requiredUrlStrings ['dev-aop'] and outputFormat full"
+
+Find flows with hardcoded secrets:
+  "Analyze flow complexity for all flows and highlight any security warnings"
+
+Drill into a specific flow:
+  "Analyze flow complexity for flow ID <guid> and show all URLs it calls"
+
+Full audit with detailed output (save to file to avoid blowing context):
+  "Run gen-integration-audit with requiredUrlStrings ['prod-clientcode'] and outputFormat full, save the output to a local file"
+
+
+DETAILS
+-------
+Full release notes: docs/release_notes/v27.0.0-beta.1.md
+Implementation plan: docs/plans/2026_02_08-environment-investigation-tools-v2-plan.md

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Assurance</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="mark">A</div>
+          <div>
+            <h1>Assurance</h1>
+            <p>Client operations</p>
+          </div>
+        </div>
+
+        <section class="panel">
+          <label for="clientSelect">Client</label>
+          <select id="clientSelect"></select>
+          <dl id="clientFacts" class="facts"></dl>
+        </section>
+      </aside>
+
+      <section class="workspace">
+        <header class="page-header">
+          <div>
+            <h2>Assurance Skills</h2>
+            <p>Select a client and skill, then fill any required options.</p>
+          </div>
+          <button id="refreshClients" type="button">Refresh</button>
+        </header>
+
+        <section class="tool-surface">
+          <div class="form-grid skill-grid">
+            <label>
+              <span>Skill</span>
+              <select id="skillSelect"></select>
+            </label>
+            <label id="solutionSourceField">
+              <span>Solution source</span>
+              <select id="solutionSourceSelect">
+                <option value="dataverse">Dataverse environment</option>
+                <option value="local">Local solution ZIP/folder</option>
+              </select>
+            </label>
+            <label id="localSolutionField">
+              <span>Local solution path</span>
+              <input id="localSolutionPath" type="text" placeholder="C:\path\solution.zip or extracted folder">
+            </label>
+            <label id="solutionField">
+              <span>Solution unique name</span>
+              <select id="solutionSelect"></select>
+            </label>
+            <label id="solutionMultiField">
+              <span>Solutions to assess</span>
+              <select id="solutionMultiSelect" multiple size="5"></select>
+            </label>
+            <label id="appField">
+              <span>Dynamics app</span>
+              <select id="appSelect"></select>
+            </label>
+            <label id="reportingWindowField">
+              <span>Reporting window</span>
+              <select id="daysInput">
+                <option value="7">Last 7 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="90">Last 90 days</option>
+              </select>
+            </label>
+            <button id="runSkill" type="button">Run Skill</button>
+          </div>
+          <div class="skill-description" id="skillDescription"></div>
+        </section>
+
+        <section class="status-line" id="statusLine">Ready.</section>
+
+        <section class="results" id="results" hidden>
+          <div class="result-header">
+            <div>
+              <h3 id="resultTitle">Run Summary</h3>
+              <p id="reportPath"></p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr id="summaryHead"></tr>
+              </thead>
+              <tbody id="summaryBody"></tbody>
+            </table>
+          </div>
+          <div class="output-grid" id="outputGrid" hidden>
+            <div class="subgrid-header">
+              <h3>Outputs</h3>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Type</th>
+                    <th>Location</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody id="outputBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Flow Documenter"
+  short_description: "Document Power Platform flows"
+  default_prompt: "Use $flow-documenter to document the deployed Power Platform flows."

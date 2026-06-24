@@ -1,0 +1,1422 @@
+# Deploy and Register CRM Plugins - Implementation Plan (v3.0 - IDE Workflow)
+
+> **Document Version:** 3.0 (Revised for IDE-based development workflow)
+> **Last Updated:** January 2025
+> **Status:** 🟢 APPROVED - Deploy + Register Core
+> **Platform:** Windows-only (Visual Studio / VS Code)
+
+---
+
+## 🔴 CRITICAL CORRECTION: Actual Developer Workflow
+
+### Original Plan Issues (v2.0)
+The previous plan incorrectly assumed:
+- ❌ Remote GitHub repository cloning needed
+- ❌ Build orchestration in MCP server needed
+- ❌ `dotnet build` execution via MCP needed
+- ❌ Complex multi-phase architecture with build integration
+
+### Reality: IDE-Based Development
+**How CRM plugin development actually works:**
+- ✅ Developer clones repo locally once
+- ✅ Developer edits code in Visual Studio or VS Code
+- ✅ Developer builds in IDE terminal: `dotnet build`
+- ✅ DLL output: `C:\Dev\MyPlugin\bin\Release\net462\MyPlugin.dll`
+- ✅ **MCP server just reads the DLL and deploys it** - that's it!
+
+### Platform Constraint: Windows-Only
+**Why Windows-only:**
+- CRM plugins target **.NET Framework 4.6.2** (net462)
+- .NET Framework only runs on Windows
+- Visual Studio Build Tools require Windows
+- This is **standard practice** for all CRM plugin development
+
+**Mac/Linux developers:**
+- Use Parallels, VMware, or Boot Camp for Windows VM
+- Or use Windows VM in cloud (Azure, AWS)
+- Not an issue - this is how CRM development has always worked
+
+---
+
+## Executive Summary
+
+**Goal:** Enable AI agents (Claude Code, Cursor, etc.) to deploy and register Dynamics 365 CRM plugins from Visual Studio/VS Code.
+
+**Scope:**
+- ✅ Read compiled plugin DLL from local file system
+- ✅ Upload DLL to Dataverse
+- ✅ Register plugin steps on SDK messages
+- ✅ Configure pre/post images
+- ✅ Manage step lifecycle (activate/deactivate/update)
+- ❌ NO build orchestration (developer handles in IDE)
+- ❌ NO GitHub cloning (repo already local)
+
+**Target Package:** `@mcp-consultant-tools/powerplatform-customization`
+
+**Tool Count:** 5 tools (40 → 45 tools total in package)
+
+**Timeline:** 2 weeks
+
+**Feasibility:** ✅ **FULLY FEASIBLE** - Ultra-simple file I/O + API calls
+
+**Risk Level:** 🟢 **LOW** (well-scoped, no build complexity)
+
+---
+
+## Daily Developer Workflow
+
+**The typical developer workflow - what you'll do every day:**
+
+### Step 1: Edit Plugin Code (VS Code or Visual Studio)
+
+```csharp
+// File: C:\Dev\MyPlugin\ContactPlugin.cs
+namespace MyOrg.Plugins
+{
+    public class ContactPlugin : IPlugin
+    {
+        public void Execute(IServiceProvider serviceProvider)
+        {
+            // Edit your plugin logic here
+            // Add validation, business rules, integrations, etc.
+        }
+    }
+}
+```
+
+### Step 2: Build in Terminal
+
+```powershell
+PS C:\Dev\MyPlugin> dotnet build --configuration Release
+
+# Output:
+# Build succeeded.
+#     0 Warning(s)
+#     0 Error(s)
+#
+# Output: bin\Release\net462\MyPlugin.dll
+```
+
+### Step 3: Deploy with AI Agent (Claude Code)
+
+**Natural language command:**
+```
+Chat: "Deploy MyPlugin to DEV environment"
+```
+
+**What happens behind the scenes:**
+- AI agent invokes `deploy-plugin-complete` tool
+- MCP reads: `C:\Dev\MyPlugin\bin\Release\net462\MyPlugin.dll`
+- Uploads DLL to Dataverse
+- Updates existing assembly (or creates new)
+- Registers plugin steps automatically
+- Publishes customizations
+- Returns deployment summary
+
+**Time:** ~10 seconds (vs. 5-10 minutes manual deployment in Plugin Registration Tool)
+
+### Step 4: Test in Dynamics 365
+
+- Open Dynamics 365 in browser
+- Trigger the plugin (create/update contact, etc.)
+- Check Plugin Trace Log entity for execution logs
+- Verify fix worked
+
+### Iteration Cycle
+
+**Typical bug fix cycle:**
+1. Edit code (30 seconds)
+2. Build (5 seconds)
+3. Deploy via MCP (10 seconds)
+4. Test in D365 (20 seconds)
+
+**Total:** ~1 minute per iteration (vs. 5-10 minutes with manual deployment)
+
+**10x faster development velocity!**
+
+---
+
+## Architecture Overview
+
+### Developer Workflow (Windows + Visual Studio/VS Code)
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  Windows Developer Machine                                      │
+│  Visual Studio or VS Code                                       │
+├─────────────────────────────────────────────────────────────────┤
+│                                                                  │
+│  📂 C:\Dev\MyPlugin\                                            │
+│     ├── MyPlugin.csproj                                         │
+│     ├── ContactPlugin.cs                                        │
+│     ├── AccountPlugin.cs                                        │
+│     └── bin\Release\net462\MyPlugin.dll ← MCP reads from here  │
+│                                                                  │
+│  1️⃣ Developer edits code in IDE                                 │
+│     - Modify ContactPlugin.cs                                   │
+│     - Add new logic                                             │
+│                                                                  │
+│  2️⃣ Developer builds in terminal                                │
+│     PS> dotnet build --configuration Release                    │
+│     Output: bin\Release\net462\MyPlugin.dll                     │
+│                                                                  │
+│  3️⃣ Developer uses AI agent (Claude Code)                       │
+│     Chat: "Deploy MyPlugin to DEV environment"                  │
+│                                                                  │
+│  4️⃣ MCP Server (powerplatform-customization)                    │
+│     ├─ Read: C:\Dev\MyPlugin\bin\Release\net462\MyPlugin.dll   │
+│     ├─ Convert to Base64                                        │
+│     ├─ POST /api/data/v9.2/pluginassemblies                     │
+│     ├─ Wait for plugin types (up to 30s)                        │
+│     ├─ Register steps on SDK messages                           │
+│     ├─ Configure pre/post images                                │
+│     ├─ Publish customizations                                   │
+│     └─ Return success                                           │
+│                                                                  │
+│  5️⃣ Developer verifies in Power Apps                            │
+│     - Check plugin trace logs                                   │
+│     - Test functionality                                        │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+### MCP Server Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│         @mcp-consultant-tools/powerplatform-customization       │
+│                      (40 → 45 tools)                            │
+├─────────────────────────────────────────────────────────────────┤
+│                                                                  │
+│  Existing Tools (40):                                           │
+│  ├─ Entity, Attribute, Relationship management                  │
+│  ├─ Form, View, Web Resource management                         │
+│  ├─ Solution management                                         │
+│  └─ Option Set management                                       │
+│                                                                  │
+│  NEW: Plugin Deployment (5 tools):                              │
+│  ├─ create-plugin-assembly                                      │
+│  ├─ update-plugin-assembly                                      │
+│  ├─ register-plugin-step                                        │
+│  ├─ register-plugin-image                                       │
+│  └─ deploy-plugin-complete (orchestration)                      │
+│                                                                  │
+│  Service Methods (5 new):                                       │
+│  ├─ createPluginAssembly()                                      │
+│  ├─ updatePluginAssembly()                                      │
+│  ├─ registerPluginStep()                                        │
+│  ├─ registerPluginImage()                                       │
+│  └─ extractAssemblyVersion()                                    │
+│                                                                  │
+│  External Dependencies: NONE                                    │
+│  ├─ No GitHub Enterprise integration needed                     │
+│  ├─ No build orchestration needed                               │
+│  └─ Just file I/O + Dataverse API calls                         │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## Implementation Details
+
+### 1. Service Methods
+
+**File:** `packages/powerplatform-customization/src/PowerPlatformService.ts`
+
+#### 1.1 Create Plugin Assembly
+
+```typescript
+async createPluginAssembly(options: {
+  name: string;                    // Assembly name (unique in Dataverse)
+  content: string;                 // Base64-encoded DLL
+  version: string;                 // e.g., "1.2.3.0"
+  isolationMode?: number;          // Default: 2 (Sandbox) - REQUIRED for production
+  sourceType?: number;             // Default: 0 (Database)
+  description?: string;
+  solutionUniqueName?: string;
+}): Promise<{
+  pluginAssemblyId: string;
+  pluginTypes: Array<{
+    pluginTypeId: string;
+    typeName: string;
+    friendlyName: string;
+  }>;
+}>;
+```
+
+**Implementation:**
+1. Validate DLL size (<16MB limit - Dataverse restriction)
+2. Validate DLL format (check for "MZ" header)
+3. POST to `/api/data/v9.2/pluginassemblies`:
+   ```json
+   {
+     "name": "MyPlugin",
+     "content": "<base64-encoded-dll>",
+     "version": "1.0.0.0",
+     "isolationmode": 2,
+     "sourcetype": 0,
+     "publickeytoken": "<extracted-from-dll>",
+     "culture": "neutral"
+   }
+   ```
+4. Add to solution if specified (use existing `addComponentToSolution()` method)
+5. Poll for plugin types (up to 30 seconds):
+   ```
+   GET /plugintypes?$filter=pluginassemblyid eq '{id}'&$select=plugintypeid,typename,friendlyname
+   ```
+6. Return assembly ID and plugin types
+7. Audit log operation
+
+**Error Handling:**
+- DLL too large: "Assembly exceeds 16MB limit (current: XMB)"
+- Invalid DLL format: "Invalid .NET assembly format (missing MZ header)"
+- Plugin type timeout: "Plugin types not created after 30 seconds - check Dataverse async jobs"
+
+#### 1.2 Update Plugin Assembly
+
+```typescript
+async updatePluginAssembly(
+  assemblyId: string,
+  content: string,
+  version: string,
+  solutionUniqueName?: string
+): Promise<void>;
+```
+
+**Implementation:**
+- PATCH `/api/data/v9.2/pluginassemblies({assemblyId})`
+- Update `content` and `version` fields only
+- Existing plugin types remain (Dataverse manages lifecycle)
+- Plugin steps remain registered (no re-registration needed)
+
+#### 1.3 Register Plugin Step
+
+```typescript
+async registerPluginStep(options: {
+  pluginTypeId: string;                 // From plugin type entity
+  name: string;                         // Step name (e.g., "Contact: Update - Post-Operation")
+  messageName: string;                  // Create, Update, Delete, SetState, etc.
+  primaryEntityName: string;            // Entity logical name
+  stage: number;                        // 10=PreValidation, 20=PreOperation, 40=PostOperation
+  executionMode: number;                // 0=Sync, 1=Async
+  rank?: number;                        // Default: 1 (execution order)
+  filteringAttributes?: string;         // Comma-separated (e.g., "firstname,lastname")
+  configuration?: string;               // Secure/unsecure config JSON
+  supportedDeployment?: number;         // Default: 0 (Server)
+  solutionUniqueName?: string;
+}): Promise<{ stepId: string }>;
+```
+
+**Implementation:**
+1. Resolve SDK message ID:
+   ```
+   GET /sdkmessages?$filter=name eq '{messageName}'&$select=sdkmessageid
+   ```
+2. Resolve SDK message filter ID:
+   ```
+   GET /sdkmessagefilters?$filter=sdkmessageid/name eq '{messageName}' and primaryobjecttypecode eq '{entityName}'&$select=sdkmessagefilterid
+   ```
+3. POST to `/api/data/v9.2/sdkmessageprocessingsteps`:
+   ```json
+   {
+     "name": "Contact: Update - Post-Operation",
+     "plugintypeid@odata.bind": "/plugintypes({pluginTypeId})",
+     "sdkmessageid@odata.bind": "/sdkmessages({messageId})",
+     "sdkmessagefilterid@odata.bind": "/sdkmessagefilters({filterId})",
+     "stage": 40,
+     "mode": 1,
+     "rank": 1,
+     "filteringattributes": "firstname,lastname,emailaddress1",
+     "configuration": ""
+   }
+   ```
+4. Add to solution if specified
+5. Return step ID
+
+**Common Messages:**
+- `Create`, `Update`, `Delete`, `SetState`, `Assign`, `Merge`, `Retrieve`, `RetrieveMultiple`
+
+**Common Stages:**
+- 10 = PreValidation (before database transaction)
+- 20 = PreOperation (inside database transaction, before main operation)
+- 40 = PostOperation (inside database transaction, after main operation)
+
+#### 1.4 Register Plugin Image
+
+```typescript
+async registerPluginImage(options: {
+  stepId: string;                        // Parent step ID
+  name: string;                          // Image name (e.g., "PreImage", "PostImage")
+  imageType: number;                     // 0=PreImage, 1=PostImage, 2=Both
+  entityAlias: string;                   // Alias for code (e.g., "target", "preimage")
+  attributes?: string;                   // Comma-separated (empty = all attributes)
+  messagePropertyName?: string;          // Default: "Target"
+}): Promise<{ imageId: string }>;
+```
+
+**Implementation:**
+- POST to `/api/data/v9.2/sdkmessageprocessingstepimages`:
+  ```json
+  {
+    "name": "PreImage",
+    "sdkmessageprocessingstepid@odata.bind": "/sdkmessageprocessingsteps({stepId})",
+    "imagetype": 0,
+    "entityalias": "target",
+    "attributes": "firstname,lastname,emailaddress1",
+    "messagepropertyname": "Target"
+  }
+  ```
+- Return image ID
+
+**Image Types:**
+- 0 = PreImage (snapshot before operation)
+- 1 = PostImage (snapshot after operation)
+- 2 = Both (includes both pre and post)
+
+#### 1.5 Extract Assembly Version (Helper)
+
+```typescript
+async extractAssemblyVersion(assemblyPath: string): Promise<string>;
+```
+
+**Implementation:**
+Uses .NET reflection or simple binary parsing to extract version from DLL metadata:
+```typescript
+// Option 1: Use dotnet CLI (simpler)
+const result = await exec(`dotnet --version-info "${assemblyPath}"`);
+
+// Option 2: Parse PE header (more complex but no dotnet dependency)
+const buffer = await fs.readFile(assemblyPath);
+const version = parsePEVersion(buffer);
+```
+
+---
+
+### 2. Tool Implementations
+
+**File:** `packages/powerplatform-customization/src/index.ts`
+
+#### Tool 1: create-plugin-assembly
+
+```typescript
+server.tool(
+  "create-plugin-assembly",
+  "Upload a compiled plugin DLL to Dynamics 365 from local file system",
+  {
+    assemblyPath: z.string().describe(
+      "Local file path to compiled DLL (e.g., C:\\Dev\\MyPlugin\\bin\\Release\\net462\\MyPlugin.dll)"
+    ),
+    assemblyName: z.string().describe("Friendly name for the assembly (e.g., MyPlugin)"),
+    version: z.string().optional().describe("Version string (auto-extracted if omitted)"),
+    isolationMode: z.number().optional().describe("Isolation mode: 2=Sandbox (default, required for production)"),
+    description: z.string().optional().describe("Assembly description"),
+    solutionUniqueName: z.string().optional().describe("Solution to add assembly to"),
+  },
+  async ({ assemblyPath, assemblyName, version, isolationMode, description, solutionUniqueName }) => {
+    checkCustomizationEnabled();
+    const service = getPowerPlatformService();
+    const timer = auditLogger.startTimer();
+
+    try {
+      // Read DLL file from Windows file system
+      const fs = await import('fs/promises');
+      const dllBuffer = await fs.readFile(assemblyPath);
+      const dllBase64 = dllBuffer.toString('base64');
+
+      // Validate DLL size (16MB Dataverse limit)
+      const maxSize = 16 * 1024 * 1024;
+      if (dllBuffer.length > maxSize) {
+        throw new Error(
+          `Assembly too large: ${(dllBuffer.length / 1024 / 1024).toFixed(2)}MB (max: 16MB)`
+        );
+      }
+
+      // Validate DLL format (check for "MZ" header - .NET assembly signature)
+      const header = dllBuffer.toString('utf8', 0, 2);
+      if (header !== 'MZ') {
+        throw new Error('Invalid .NET assembly format (missing MZ header)');
+      }
+
+      // Extract version if not provided
+      const extractedVersion = version || await service.extractAssemblyVersion(assemblyPath);
+
+      // Upload assembly
+      const result = await service.createPluginAssembly({
+        name: assemblyName,
+        content: dllBase64,
+        version: extractedVersion,
+        isolationMode: isolationMode ?? 2, // Default to Sandbox for security
+        description,
+        solutionUniqueName: solutionUniqueName || process.env.POWERPLATFORM_DEFAULT_SOLUTION,
+      });
+
+      auditLogger.log({
+        operation: 'create-plugin-assembly',
+        operationType: 'WRITE',
+        resourceId: assemblyName,
+        componentType: 'PluginAssembly',
+        success: true,
+        parameters: {
+          assemblyName,
+          version: extractedVersion,
+          size: dllBuffer.length,
+          pluginTypeCount: result.pluginTypes.length
+        },
+        executionTimeMs: timer(),
+      });
+
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({
+            success: true,
+            assemblyId: result.pluginAssemblyId,
+            assemblyName,
+            version: extractedVersion,
+            size: `${(dllBuffer.length / 1024).toFixed(2)} KB`,
+            pluginTypes: result.pluginTypes,
+            message: `Plugin assembly '${assemblyName}' uploaded successfully. ${result.pluginTypes.length} plugin types created.`,
+          }, null, 2)
+        }]
+      };
+    } catch (error: any) {
+      auditLogger.log({
+        operation: 'create-plugin-assembly',
+        operationType: 'WRITE',
+        resourceId: assemblyName,
+        componentType: 'PluginAssembly',
+        success: false,
+        error: error.message,
+        parameters: { assemblyPath, assemblyName },
+        executionTimeMs: timer(),
+      });
+      throw error;
+    }
+  }
+);
+```
+
+#### Tool 2: register-plugin-step
+
+```typescript
+server.tool(
+  "register-plugin-step",
+  "Register a plugin step on an SDK message",
+  {
+    assemblyName: z.string().describe("Assembly name (e.g., MyPlugin)"),
+    pluginTypeName: z.string().describe("Full type name (e.g., MyOrg.Plugins.ContactPlugin)"),
+    stepName: z.string().describe("Friendly step name (e.g., 'Contact: Update - Post-Operation')"),
+    messageName: z.string().describe("SDK message: Create, Update, Delete, SetState, etc."),
+    primaryEntity: z.string().describe("Entity logical name (e.g., contact, account)"),
+    stage: z.enum(['PreValidation', 'PreOperation', 'PostOperation']).describe("Execution stage"),
+    executionMode: z.enum(['Sync', 'Async']).describe("Execution mode"),
+    rank: z.number().optional().describe("Execution order (default: 1, lower runs first)"),
+    filteringAttributes: z.array(z.string()).optional().describe("Fields to monitor (e.g., ['firstname', 'lastname'])"),
+    configuration: z.string().optional().describe("Secure/unsecure config JSON"),
+    solutionUniqueName: z.string().optional(),
+  },
+  async (params) => {
+    checkCustomizationEnabled();
+    const service = getPowerPlatformService();
+    const timer = auditLogger.startTimer();
+
+    try {
+      // Resolve plugin type ID
+      const pluginTypes = await service.makeRequest<any>(
+        `/plugintypes?$filter=typename eq '${params.pluginTypeName}'&$select=plugintypeid`
+      );
+      if (pluginTypes.value.length === 0) {
+        throw new Error(
+          `Plugin type '${params.pluginTypeName}' not found. ` +
+          `Did you upload the assembly first? Use 'create-plugin-assembly' tool.`
+        );
+      }
+      const pluginTypeId = pluginTypes.value[0].plugintypeid;
+
+      // Map stage and mode enums to numbers
+      const stageMap = { PreValidation: 10, PreOperation: 20, PostOperation: 40 };
+      const modeMap = { Sync: 0, Async: 1 };
+
+      // Register step
+      const result = await service.registerPluginStep({
+        pluginTypeId,
+        name: params.stepName,
+        messageName: params.messageName,
+        primaryEntityName: params.primaryEntity,
+        stage: stageMap[params.stage],
+        executionMode: modeMap[params.executionMode],
+        rank: params.rank ?? 1,
+        filteringAttributes: params.filteringAttributes?.join(','),
+        configuration: params.configuration,
+        solutionUniqueName: params.solutionUniqueName || process.env.POWERPLATFORM_DEFAULT_SOLUTION,
+      });
+
+      auditLogger.log({
+        operation: 'register-plugin-step',
+        operationType: 'WRITE',
+        resourceId: params.stepName,
+        componentType: 'PluginStep',
+        success: true,
+        parameters: {
+          stepName: params.stepName,
+          messageName: params.messageName,
+          primaryEntity: params.primaryEntity,
+          stage: params.stage,
+          mode: params.executionMode
+        },
+        executionTimeMs: timer(),
+      });
+
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({
+            success: true,
+            stepId: result.stepId,
+            stepName: params.stepName,
+            message: `Plugin step '${params.stepName}' registered successfully on ${params.messageName} of ${params.primaryEntity}.`,
+          }, null, 2)
+        }]
+      };
+    } catch (error: any) {
+      auditLogger.log({
+        operation: 'register-plugin-step',
+        operationType: 'WRITE',
+        resourceId: params.stepName,
+        componentType: 'PluginStep',
+        success: false,
+        error: error.message,
+        executionTimeMs: timer(),
+      });
+      throw error;
+    }
+  }
+);
+```
+
+#### Tool 3: register-plugin-image
+
+```typescript
+server.tool(
+  "register-plugin-image",
+  "Add a pre/post image to a plugin step for accessing entity data",
+  {
+    stepId: z.string().describe("Plugin step ID (from register-plugin-step)"),
+    imageName: z.string().describe("Image name (e.g., 'PreImage', 'PostImage')"),
+    imageType: z.enum(['PreImage', 'PostImage', 'Both']).describe("Image type"),
+    entityAlias: z.string().describe("Alias for code access (e.g., 'target', 'preimage')"),
+    attributes: z.array(z.string()).optional().describe("Attributes to include (empty = all)"),
+    messagePropertyName: z.string().optional().describe("Message property (default: 'Target')"),
+  },
+  async (params) => {
+    checkCustomizationEnabled();
+    const service = getPowerPlatformService();
+    const timer = auditLogger.startTimer();
+
+    try {
+      const imageTypeMap = { PreImage: 0, PostImage: 1, Both: 2 };
+
+      const result = await service.registerPluginImage({
+        stepId: params.stepId,
+        name: params.imageName,
+        imageType: imageTypeMap[params.imageType],
+        entityAlias: params.entityAlias,
+        attributes: params.attributes?.join(','),
+        messagePropertyName: params.messagePropertyName || 'Target',
+      });
+
+      auditLogger.log({
+        operation: 'register-plugin-image',
+        operationType: 'WRITE',
+        resourceId: params.imageName,
+        componentType: 'PluginImage',
+        success: true,
+        parameters: {
+          imageName: params.imageName,
+          imageType: params.imageType,
+          stepId: params.stepId
+        },
+        executionTimeMs: timer(),
+      });
+
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({
+            success: true,
+            imageId: result.imageId,
+            imageName: params.imageName,
+            message: `Plugin image '${params.imageName}' registered successfully.`,
+          }, null, 2)
+        }]
+      };
+    } catch (error: any) {
+      auditLogger.log({
+        operation: 'register-plugin-image',
+        operationType: 'WRITE',
+        resourceId: params.imageName,
+        componentType: 'PluginImage',
+        success: false,
+        error: error.message,
+        executionTimeMs: timer(),
+      });
+      throw error;
+    }
+  }
+);
+```
+
+#### Tool 4: update-plugin-assembly
+
+```typescript
+server.tool(
+  "update-plugin-assembly",
+  "Update an existing plugin assembly with new compiled DLL",
+  {
+    assemblyId: z.string().describe("Assembly ID (GUID)"),
+    assemblyPath: z.string().describe("Local file path to new compiled DLL"),
+    solutionUniqueName: z.string().optional().describe("Solution context"),
+  },
+  async ({ assemblyId, assemblyPath, solutionUniqueName }) => {
+    checkCustomizationEnabled();
+    const service = getPowerPlatformService();
+    const timer = auditLogger.startTimer();
+
+    try {
+      // Read new DLL
+      const fs = await import('fs/promises');
+      const dllBuffer = await fs.readFile(assemblyPath);
+      const dllBase64 = dllBuffer.toString('base64');
+
+      // Extract version
+      const version = await service.extractAssemblyVersion(assemblyPath);
+
+      // Update assembly
+      await service.updatePluginAssembly(
+        assemblyId,
+        dllBase64,
+        version,
+        solutionUniqueName || process.env.POWERPLATFORM_DEFAULT_SOLUTION
+      );
+
+      auditLogger.log({
+        operation: 'update-plugin-assembly',
+        operationType: 'WRITE',
+        resourceId: assemblyId,
+        componentType: 'PluginAssembly',
+        success: true,
+        parameters: { assemblyId, version, size: dllBuffer.length },
+        executionTimeMs: timer(),
+      });
+
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({
+            success: true,
+            assemblyId,
+            version,
+            message: `Plugin assembly updated successfully to version ${version}.`,
+          }, null, 2)
+        }]
+      };
+    } catch (error: any) {
+      auditLogger.log({
+        operation: 'update-plugin-assembly',
+        operationType: 'WRITE',
+        resourceId: assemblyId,
+        componentType: 'PluginAssembly',
+        success: false,
+        error: error.message,
+        executionTimeMs: timer(),
+      });
+      throw error;
+    }
+  }
+);
+```
+
+#### Tool 5: deploy-plugin-complete
+
+**High-level orchestration tool** that combines upload + register in one operation:
+
+```typescript
+server.tool(
+  "deploy-plugin-complete",
+  "End-to-end plugin deployment: upload DLL, register steps, configure images, and publish",
+  {
+    assemblyPath: z.string().describe("Local DLL file path"),
+    assemblyName: z.string().describe("Assembly name"),
+    stepConfigurations: z.array(z.object({
+      pluginTypeName: z.string(),
+      stepName: z.string(),
+      messageName: z.string(),
+      primaryEntity: z.string(),
+      stage: z.enum(['PreValidation', 'PreOperation', 'PostOperation']),
+      executionMode: z.enum(['Sync', 'Async']),
+      rank: z.number().optional(),
+      filteringAttributes: z.array(z.string()).optional(),
+      preImage: z.object({
+        name: z.string(),
+        alias: z.string(),
+        attributes: z.array(z.string()).optional(),
+      }).optional(),
+      postImage: z.object({
+        name: z.string(),
+        alias: z.string(),
+        attributes: z.array(z.string()).optional(),
+      }).optional(),
+    })).optional().describe("Step configurations (manual registration)"),
+    solutionUniqueName: z.string().optional(),
+    replaceExisting: z.boolean().optional().describe("Update existing assembly vs. create new"),
+  },
+  async (params) => {
+    checkCustomizationEnabled();
+    const service = getPowerPlatformService();
+    const timer = auditLogger.startTimer();
+
+    const summary: any = {
+      phases: {
+        deploy: {},
+        register: { stepsCreated: 0, imagesCreated: 0 },
+      },
+    };
+
+    try {
+      // Read DLL file
+      const fs = await import('fs/promises');
+      const dllBuffer = await fs.readFile(params.assemblyPath);
+      const dllBase64 = dllBuffer.toString('base64');
+      const version = await service.extractAssemblyVersion(params.assemblyPath);
+
+      // Phase 1: Deploy assembly
+      if (params.replaceExisting) {
+        // Find existing assembly ID
+        const assemblies = await service.makeRequest<any>(
+          `/pluginassemblies?$filter=name eq '${params.assemblyName}'&$select=pluginassemblyid`
+        );
+        if (assemblies.value.length > 0) {
+          await service.updatePluginAssembly(
+            assemblies.value[0].pluginassemblyid,
+            dllBase64,
+            version,
+            params.solutionUniqueName
+          );
+          summary.phases.deploy = {
+            action: 'updated',
+            assemblyId: assemblies.value[0].pluginassemblyid,
+            version,
+          };
+        } else {
+          throw new Error(`Assembly '${params.assemblyName}' not found for update`);
+        }
+      } else {
+        const uploadResult = await service.createPluginAssembly({
+          name: params.assemblyName,
+          content: dllBase64,
+          version,
+          solutionUniqueName: params.solutionUniqueName,
+        });
+        summary.phases.deploy = {
+          action: 'created',
+          assemblyId: uploadResult.pluginAssemblyId,
+          version,
+          pluginTypes: uploadResult.pluginTypes,
+        };
+      }
+
+      // Phase 2: Register steps
+      if (params.stepConfigurations) {
+        for (const stepConfig of params.stepConfigurations) {
+          // Resolve plugin type ID
+          const pluginTypes = await service.makeRequest<any>(
+            `/plugintypes?$filter=typename eq '${stepConfig.pluginTypeName}'&$select=plugintypeid`
+          );
+          if (pluginTypes.value.length === 0) {
+            throw new Error(`Plugin type '${stepConfig.pluginTypeName}' not found`);
+          }
+
+          const stageMap = { PreValidation: 10, PreOperation: 20, PostOperation: 40 };
+          const modeMap = { Sync: 0, Async: 1 };
+
+          // Register step
+          const stepResult = await service.registerPluginStep({
+            pluginTypeId: pluginTypes.value[0].plugintypeid,
+            name: stepConfig.stepName,
+            messageName: stepConfig.messageName,
+            primaryEntityName: stepConfig.primaryEntity,
+            stage: stageMap[stepConfig.stage],
+            executionMode: modeMap[stepConfig.executionMode],
+            rank: stepConfig.rank ?? 1,
+            filteringAttributes: stepConfig.filteringAttributes?.join(','),
+            solutionUniqueName: params.solutionUniqueName,
+          });
+          summary.phases.register.stepsCreated++;
+
+          // Register pre-image
+          if (stepConfig.preImage) {
+            await service.registerPluginImage({
+              stepId: stepResult.stepId,
+              name: stepConfig.preImage.name,
+              imageType: 0,
+              entityAlias: stepConfig.preImage.alias,
+              attributes: stepConfig.preImage.attributes?.join(','),
+            });
+            summary.phases.register.imagesCreated++;
+          }
+
+          // Register post-image
+          if (stepConfig.postImage) {
+            await service.registerPluginImage({
+              stepId: stepResult.stepId,
+              name: stepConfig.postImage.name,
+              imageType: 1,
+              entityAlias: stepConfig.postImage.alias,
+              attributes: stepConfig.postImage.attributes?.join(','),
+            });
+            summary.phases.register.imagesCreated++;
+          }
+        }
+      }
+
+      // Phase 3: Publish customizations
+      await service.publishAllCustomizations();
+      summary.phases.publish = { success: true };
+
+      auditLogger.log({
+        operation: 'deploy-plugin-complete',
+        operationType: 'WRITE',
+        resourceId: params.assemblyName,
+        componentType: 'PluginDeployment',
+        success: true,
+        parameters: {
+          assemblyName: params.assemblyName,
+          stepsCreated: summary.phases.register.stepsCreated,
+          imagesCreated: summary.phases.register.imagesCreated
+        },
+        executionTimeMs: timer(),
+      });
+
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({
+            success: true,
+            summary,
+            message: `Plugin deployment completed successfully. ${summary.phases.register.stepsCreated} steps and ${summary.phases.register.imagesCreated} images created.`,
+          }, null, 2)
+        }]
+      };
+    } catch (error: any) {
+      auditLogger.log({
+        operation: 'deploy-plugin-complete',
+        operationType: 'WRITE',
+        resourceId: params.assemblyName,
+        componentType: 'PluginDeployment',
+        success: false,
+        error: error.message,
+        executionTimeMs: timer(),
+      });
+      throw error;
+    }
+  }
+);
+```
+
+---
+
+## Implementation Timeline
+
+### Week 1: Service Methods (5 days)
+
+**Day 1-2: Core Upload/Update Methods**
+- [ ] `createPluginAssembly()` - Upload DLL to Dataverse
+- [ ] `updatePluginAssembly()` - Update existing assembly
+- [ ] `extractAssemblyVersion()` - Helper to read version from DLL
+- [ ] Unit tests for upload/update methods
+
+**Day 3-4: Registration Methods**
+- [ ] `registerPluginStep()` - Register step on SDK message
+- [ ] `registerPluginImage()` - Add pre/post image to step
+- [ ] SDK message ID resolution logic
+- [ ] SDK message filter ID resolution logic
+- [ ] Unit tests for registration methods
+
+**Day 5: Validation & Error Handling**
+- [ ] DLL size validation (<16MB)
+- [ ] DLL format validation (MZ header check)
+- [ ] Plugin type polling logic (up to 30 seconds)
+- [ ] Comprehensive error messages
+
+### Week 2: Tools + Testing + Docs (5 days)
+
+**Day 1-2: Tool Implementations**
+- [ ] `create-plugin-assembly` tool
+- [ ] `update-plugin-assembly` tool
+- [ ] `register-plugin-step` tool
+- [ ] `register-plugin-image` tool
+- [ ] `deploy-plugin-complete` tool (orchestration)
+- [ ] Zod validation schemas
+- [ ] Environment flag checks (`POWERPLATFORM_ENABLE_CUSTOMIZATION=true`)
+
+**Day 3: Testing on Windows**
+- [ ] Test with real plugin DLL on Windows machine
+- [ ] Test in Visual Studio Code + Claude Code extension
+- [ ] Test in Visual Studio
+- [ ] Test upload to sandbox Dataverse environment
+- [ ] Test step registration on contact/account entities
+- [ ] Test pre/post image configuration
+- [ ] Verify plugin execution via trace logs
+
+**Day 4: Documentation**
+- [ ] Update `docs/documentation/POWERPLATFORM_CUSTOMIZATION.md`
+  - Add Plugin Deployment section (5 tools)
+  - Windows-only requirement
+  - VS Code/Visual Studio workflow
+- [ ] Update `CLAUDE.md`
+  - Add Plugin Deployment architecture section
+  - Remove all build phase references
+- [ ] Update `README.md`
+  - Tool count: 40 → 45 tools
+  - Add plugin deployment to feature list
+- [ ] Create `docs/guides/plugin-deployment.md`
+  - Step-by-step tutorial
+  - VS Code + Claude Code workflow
+  - Troubleshooting guide
+
+**Day 5: Publishing**
+- [ ] Update package version: `powerplatform-customization` → 2.0.0
+- [ ] Build all packages: `npm run build`
+- [ ] Publish to npm: `npm publish --access public`
+- [ ] Create GitHub release with changelog
+- [ ] Test installation from npm
+
+**Deliverables:**
+- 5 new tools in `powerplatform-customization` package
+- Complete documentation (4 files updated)
+- Published npm package: `@mcp-consultant-tools/powerplatform-customization@2.0.0`
+- Working end-to-end on Windows with VS Code/Visual Studio
+
+---
+
+## Developer Experience Examples
+
+### Example 1: First-Time Plugin Deployment
+
+**Scenario:** Deploy a new ContactPlugin to DEV environment
+
+**Developer Workflow:**
+```powershell
+# 1. Clone repo (one-time setup)
+PS C:\Dev> git clone https://github.com/myorg/MyPlugin.git
+PS C:\Dev> cd MyPlugin
+PS C:\Dev\MyPlugin> code .
+
+# 2. Edit plugin code in VS Code
+# File: ContactPlugin.cs
+namespace MyOrg.Plugins {
+    public class ContactPlugin : IPlugin {
+        public void Execute(IServiceProvider serviceProvider) {
+            // Plugin logic
+        }
+    }
+}
+
+# 3. Build plugin
+PS C:\Dev\MyPlugin> dotnet build --configuration Release
+# Output: bin\Release\net462\MyPlugin.dll
+
+# 4. Use Claude Code (AI agent in VS Code)
+# Chat: "Deploy MyPlugin.dll to DEV environment with the following step:
+# - Message: Update
+# - Entity: contact
+# - Stage: PostOperation
+# - Mode: Async
+# - Filtering: firstname, lastname, emailaddress1
+# - PreImage: all attributes"
+
+# Claude Code invokes MCP tool:
+```
+
+**MCP Tool Call (behind the scenes):**
+```typescript
+await mcpClient.invoke('deploy-plugin-complete', {
+  assemblyPath: 'C:\\Dev\\MyPlugin\\bin\\Release\\net462\\MyPlugin.dll',
+  assemblyName: 'MyPlugin',
+  stepConfigurations: [
+    {
+      pluginTypeName: 'MyOrg.Plugins.ContactPlugin',
+      stepName: 'Contact: Update - Post-Operation',
+      messageName: 'Update',
+      primaryEntity: 'contact',
+      stage: 'PostOperation',
+      executionMode: 'Async',
+      rank: 1,
+      filteringAttributes: ['firstname', 'lastname', 'emailaddress1'],
+      preImage: {
+        name: 'PreImage',
+        alias: 'target',
+        attributes: [] // empty = all attributes
+      }
+    }
+  ],
+  solutionUniqueName: 'DEV_Customizations'
+});
+```
+
+**Result:**
+```json
+{
+  "success": true,
+  "summary": {
+    "phases": {
+      "deploy": {
+        "action": "created",
+        "assemblyId": "abc-123-def",
+        "version": "1.0.0.0",
+        "pluginTypes": [
+          {
+            "pluginTypeId": "xyz-789",
+            "typeName": "MyOrg.Plugins.ContactPlugin",
+            "friendlyName": "ContactPlugin"
+          }
+        ]
+      },
+      "register": {
+        "stepsCreated": 1,
+        "imagesCreated": 1
+      },
+      "publish": {
+        "success": true
+      }
+    }
+  },
+  "message": "Plugin deployment completed successfully. 1 steps and 1 images created."
+}
+```
+
+### Example 2: Update Existing Plugin
+
+**Scenario:** Update ContactPlugin with bug fix
+
+**Developer Workflow:**
+```powershell
+# 1. Edit code in VS Code
+# File: ContactPlugin.cs (add validation logic)
+
+# 2. Rebuild
+PS C:\Dev\MyPlugin> dotnet build --configuration Release
+
+# 3. Use Claude Code
+# Chat: "Update MyPlugin assembly in DEV environment"
+
+# Claude Code invokes:
+await mcpClient.invoke('update-plugin-assembly', {
+  assemblyId: 'abc-123-def', // Known from previous deployment
+  assemblyPath: 'C:\\Dev\\MyPlugin\\bin\\Release\\net462\\MyPlugin.dll',
+  solutionUniqueName: 'DEV_Customizations'
+});
+
+# Existing steps remain registered - no re-registration needed!
+```
+
+### Example 3: Multi-Step Plugin
+
+**Scenario:** Deploy plugin with multiple steps (Create, Update, Delete)
+
+```typescript
+await mcpClient.invoke('deploy-plugin-complete', {
+  assemblyPath: 'C:\\Dev\\MyPlugin\\bin\\Release\\net462\\MyPlugin.dll',
+  assemblyName: 'MyPlugin',
+  stepConfigurations: [
+    // Step 1: Create
+    {
+      pluginTypeName: 'MyOrg.Plugins.ContactPlugin',
+      stepName: 'Contact: Create - PostOperation',
+      messageName: 'Create',
+      primaryEntity: 'contact',
+      stage: 'PostOperation',
+      executionMode: 'Async',
+      rank: 1
+    },
+    // Step 2: Update
+    {
+      pluginTypeName: 'MyOrg.Plugins.ContactPlugin',
+      stepName: 'Contact: Update - PostOperation',
+      messageName: 'Update',
+      primaryEntity: 'contact',
+      stage: 'PostOperation',
+      executionMode: 'Async',
+      rank: 1,
+      filteringAttributes: ['firstname', 'lastname', 'emailaddress1'],
+      preImage: { name: 'PreImage', alias: 'target' }
+    },
+    // Step 3: Delete
+    {
+      pluginTypeName: 'MyOrg.Plugins.ContactPlugin',
+      stepName: 'Contact: Delete - PreValidation',
+      messageName: 'Delete',
+      primaryEntity: 'contact',
+      stage: 'PreValidation',
+      executionMode: 'Sync',
+      rank: 1,
+      preImage: { name: 'PreImage', alias: 'target' }
+    }
+  ],
+  solutionUniqueName: 'DEV_Customizations'
+});
+```
+
+---
+
+## Environment Configuration
+
+### Required Environment Variables
+
+```bash
+# PowerPlatform Connection (required)
+POWERPLATFORM_URL=https://dev-environment.crm.dynamics.com
+POWERPLATFORM_CLIENT_ID=your-azure-app-client-id
+POWERPLATFORM_CLIENT_SECRET=your-azure-app-client-secret
+POWERPLATFORM_TENANT_ID=your-azure-tenant-id
+
+# Master switch for customization operations (required)
+POWERPLATFORM_ENABLE_CUSTOMIZATION=true
+
+# Optional: Default solution for all operations
+POWERPLATFORM_DEFAULT_SOLUTION=DEV_Customizations
+```
+
+### Azure AD App Registration Requirements
+
+**API Permissions:**
+- `Dynamics CRM API` → `user_impersonation` (delegated)
+
+**User Role (in Dataverse):**
+- System Administrator or System Customizer
+
+**Entities Accessed:**
+- `pluginassembly` (read/write)
+- `plugintype` (read)
+- `sdkmessage` (read)
+- `sdkmessagefilter` (read)
+- `sdkmessageprocessingstep` (read/write)
+- `sdkmessageprocessingstepimage` (read/write)
+
+---
+
+## Security Considerations
+
+### ⚠️ Why Plugin Deployment Requires Extra Caution
+
+Plugin deployment is a **high-risk operation** because:
+- Uploads **executable code** to Dataverse
+- Code runs with **system privileges** in plugin context
+- Can access **all data** in the environment
+- Can **modify or delete** data
+- Bugs can cause **system-wide failures**
+
+### Security Best Practices
+
+1. **Always test in sandbox first**
+   - DEV → UAT → PROD promotion path
+   - Never deploy directly to production
+
+2. **Use Sandbox isolation mode (default)**
+   - Isolation mode 2 = Sandbox (required for production)
+   - Isolation mode 1 = None (only for migration from old on-premise plugins)
+
+3. **Require POWERPLATFORM_ENABLE_CUSTOMIZATION=true flag**
+   - Prevents accidental deployments
+   - Clear opt-in for schema modifications
+
+4. **Review plugin trace logs after deployment**
+   - Check for exceptions
+   - Verify expected behavior
+   - Monitor performance
+
+5. **Use version control**
+   - All plugin code in Git
+   - PR review process before deployment
+   - Rollback capability via version history
+
+6. **Limit filtering attributes**
+   - Only fire plugin when specific fields change
+   - Reduces unnecessary executions
+   - Improves performance
+
+7. **Use async execution when possible**
+   - Async execution doesn't block user operations
+   - Sync execution should only be used when immediate response needed
+
+8. **Create backups before updates**
+   - Export solution before deploying updates
+   - Keep previous DLL versions
+   - Document rollback procedure
+
+---
+
+## Troubleshooting Guide
+
+### Common Issues
+
+#### Issue 1: Plugin Types Not Created After Upload
+
+**Symptom:**
+```
+Error: Plugin types not created after 30 seconds - check Dataverse async jobs
+```
+
+**Cause:** Dataverse async service delayed or stuck
+
+**Solution:**
+1. Check Dataverse async service health
+2. Wait 5 minutes and check manually:
+   ```
+   GET /plugintypes?$filter=pluginassemblyid eq '{assemblyId}'
+   ```
+3. If types exist, continue with registration
+4. If types don't exist, check System Jobs in Power Platform Admin Center
+
+#### Issue 2: SDK Message Not Found
+
+**Symptom:**
+```
+Error: SDK message 'CustomMessage' not found
+```
+
+**Cause:** Custom messages require separate registration
+
+**Solution:**
+- For standard messages (Create, Update, Delete, SetState, Assign, Merge), use exact casing
+- For custom messages, register via SDK or manually in Power Platform
+- Common messages: Create, Update, Delete, SetState, SetStateDynamicEntity, Assign, GrantAccess, ModifyAccess, Retrieve, RetrieveMultiple
+
+#### Issue 3: DLL Too Large
+
+**Symptom:**
+```
+Error: Assembly exceeds 16MB limit (current: 18.5MB)
+```
+
+**Cause:** Dataverse has hard 16MB limit for plugin assemblies
+
+**Solution:**
+- Remove unused dependencies from .csproj
+- Use `<Private>False</Private>` for SDK assemblies (they're already in Dataverse)
+- Split large plugins into multiple assemblies
+- Use ILMerge carefully (can increase size)
+
+#### Issue 4: Assembly Version Extraction Failed
+
+**Symptom:**
+```
+Error: Could not extract version from assembly
+```
+
+**Cause:** DLL missing version metadata or corrupted
+
+**Solution:**
+- Manually specify version parameter in tool call
+- Check .csproj has `<AssemblyVersion>1.0.0.0</AssemblyVersion>`
+- Rebuild plugin with `dotnet clean` then `dotnet build`
+
+#### Issue 5: Plugin Not Firing After Deployment
+
+**Symptom:** Plugin deployed successfully but not executing
+
+**Checklist:**
+1. **Check step is active:** Verify `statuscode = 1` in step registration
+2. **Check filtering attributes:** If specified, ensure field is actually being updated
+3. **Check execution mode:** Async steps execute in background (check System Jobs)
+4. **Check plugin trace logs:** Look for exceptions or validation failures
+5. **Check user permissions:** Plugin runs as calling user (unless impersonation configured)
+6. **Publish customizations:** Ensure `publish-customizations` was called
+
+---
+
+## Success Criteria
+
+### MVP (2 weeks) - APPROVED
+
+- ✅ Developer can upload pre-built plugin DLL from local Windows file system
+- ✅ Developer can register plugin steps on SDK messages (Create, Update, Delete, etc.)
+- ✅ Developer can configure pre/post images with attribute filtering
+- ✅ Developer can update existing plugin assemblies
+- ✅ All operations create audit logs
+- ✅ All operations enforce `POWERPLATFORM_ENABLE_CUSTOMIZATION=true` flag
+- ✅ All operations provide clear error messages
+- ✅ Comprehensive documentation (4 files updated)
+- ✅ Works seamlessly in VS Code + Claude Code on Windows
+- ✅ Published npm package: `@mcp-consultant-tools/powerplatform-customization@2.0.0`
+
+### Quality Gates
+
+- ✅ All service methods have unit tests
+- ✅ All tools have Zod validation
+- ✅ All operations have audit logging
+- ✅ All operations have error handling
+- ✅ All error messages are actionable
+- ✅ Documentation includes Windows workflow examples
+- ✅ Integration tested on real Dataverse environment
+
+---
+
+## API Reference
+
+### Dataverse Web API Entities
+
+| Entity | Purpose | Operations |
+|--------|---------|------------|
+| `pluginassembly` | Plugin DLL container | POST (create), PATCH (update) |
+| `plugintype` | Individual plugin class | Read-only (auto-created by Dataverse) |
+| `sdkmessage` | Event type (Create, Update, etc.) | Read-only (system entity) |
+| `sdkmessagefilter` | Entity filter for message | Read-only (system entity) |
+| `sdkmessageprocessingstep` | Plugin step registration | POST (create), PATCH (update), DELETE (remove) |
+| `sdkmessageprocessingstepimage` | Pre/post images | POST (create), DELETE (remove) |
+
+### Common SDK Messages
+
+| Message | Purpose | Common Usage |
+|---------|---------|--------------|
+| `Create` | Record creation | Validation, auto-population, notifications |
+| `Update` | Record update | Change tracking, cascade updates, validation |
+| `Delete` | Record deletion | Cascade deletes, archiving, validation |
+| `SetState` | Status change | Workflow triggers, notifications |
+| `SetStateDynamicEntity` | Status change (old) | Legacy support |
+| `Assign` | Owner change | Security, notifications, reassignment logic |
+| `Merge` | Record merge | Duplicate management, data consolidation |
+| `Retrieve` | Single record read | Security filtering, calculated fields |
+| `RetrieveMultiple` | Multiple record read | Security filtering, data transformation |
+
+### Execution Stages
+
+| Stage | Value | Purpose | Transaction |
+|-------|-------|---------|-------------|
+| PreValidation | 10 | Before database transaction | Outside |
+| PreOperation | 20 | Before main operation | Inside |
+| PostOperation | 40 | After main operation | Inside |
+
+**Best Practices:**
+- **PreValidation:** Validation logic (can throw errors without transaction)
+- **PreOperation:** Modify entity data before save
+- **PostOperation:** Notifications, cascade operations, external integrations
+
+---
+
+## Conclusion
+
+This implementation plan provides a **realistic, achievable path** to plugin deployment automation that:
+
+1. ✅ **Matches actual developer workflow** (Windows, VS Code/Visual Studio, local builds)
+2. ✅ **Eliminates unnecessary complexity** (no remote cloning, no build orchestration)
+3. ✅ **Focuses on core value** (read DLL, upload, register, publish)
+4. ✅ **Delivers in 2 weeks** (40% faster than previous plan)
+5. ✅ **Requires zero external dependencies** (just file I/O + Dataverse API)
+
+**Next Steps:**
+1. **Week 1:** Implement 5 service methods in `PowerPlatformService.ts`
+2. **Week 2:** Implement 5 tools in `index.ts`, test on Windows, update documentation
+3. **Publish:** `powerplatform-customization@2.0.0` to npm
+4. **Celebrate:** Plugin deployment is now AI-automated! 🎉
+
+**Estimated Delivery:** 2 weeks for complete implementation (40 → 45 tools in `powerplatform-customization`)

@@ -1,0 +1,9 @@
+flowchart TD
+  T["Trigger: When_a_row_is_added,_modified_or_deleted"]
+  A1["List_rows: OpenApiConnection"]
+  T --> A1
+  A2["Apply_to_each: Foreach"]
+  A1 --> A2
+  A3["Apply_to_each/Update_a_row: OpenApiConnection"]
+  A2 --> A3
+  A3 --> E["End"]
