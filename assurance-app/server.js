@@ -138,6 +138,114 @@ const APP_SKILLS = [
     },
   },
   {
+    id: "solution-form-customisation-review",
+    displayName: "Review OOTB Table Forms",
+    type: "Power Platform",
+    summary: "Classify forms on OOTB Dataverse tables as custom or out-of-the-box.",
+    skillPath: null,
+    description: "Generates a Markdown page listing only out-of-the-box Dataverse tables from the selected solution and classifies their forms, with custom forms marked by a tick and OOTB managed forms marked with a warning icon.",
+    outputs: [
+      "OOTB table form customisation review in Markdown",
+      "Forms grouped by OOTB Dataverse table",
+      "Custom versus OOTB form status using Dataverse metadata",
+    ],
+    supportsLocalSolution: false,
+    runLabel: "Review OOTB Table Forms",
+    requiresPowerPlatform: true,
+    requiresSolution: true,
+    parameters: {
+      solution: {
+        enabled: true,
+        label: "Solution unique name",
+      },
+      reportingWindow: {
+        enabled: false,
+      },
+    },
+  },
+  {
+    id: "solution-javascript-documentation",
+    displayName: "Document Custom JavaScript",
+    type: "Power Platform",
+    summary: "Document custom JavaScript web resources and table form usage in a selected solution.",
+    skillPath: null,
+    description: "Generates a Markdown page that lists custom/unmanaged JavaScript web resources in the solution, detects named functions in their source, shows where functions are applied to table forms when registered, and explains what each function appears to do.",
+    outputs: [
+      "Custom JavaScript documentation in Markdown",
+      "Custom JavaScript web resources, detected functions, tables, forms, and events",
+      "Simplified script behaviour notes from detected Dataverse client API usage",
+    ],
+    supportsLocalSolution: false,
+    runLabel: "Document Custom JavaScript",
+    requiresPowerPlatform: true,
+    requiresSolution: true,
+    parameters: {
+      solution: {
+        enabled: true,
+        label: "Solution unique name",
+      },
+      reportingWindow: {
+        enabled: false,
+      },
+    },
+  },
+  {
+    id: "solution-plugin-assembly-step-review",
+    displayName: "Review Plug-in Assemblies",
+    type: "Power Platform",
+    summary: "List plug-in assemblies and plug-in steps in a selected solution.",
+    skillPath: null,
+    description: "Generates a Markdown report listing plug-in assemblies, plug-in types, registered steps, messages, impacted Dataverse tables, filtering fields, and plug-in image fields for the selected solution.",
+    outputs: [
+      "Plug-in assembly and step review in Markdown",
+      "Assembly, type, step, message, stage, mode, and status",
+      "Impacted Dataverse tables plus filtering and image fields",
+    ],
+    supportsLocalSolution: false,
+    runLabel: "Review Plug-ins",
+    requiresPowerPlatform: true,
+    requiresSolution: true,
+    parameters: {
+      solution: {
+        enabled: true,
+        label: "Solution unique name",
+      },
+      reportingWindow: {
+        enabled: false,
+      },
+    },
+  },
+  {
+    id: "deployed-code-review",
+    displayName: "Review Deployed Code",
+    type: "Code Review",
+    summary: "Review source code in a selected deployed folder.",
+    skillPath: null,
+    description: "Scans a selected local code folder, detects project type and source inventory, checks for common maintainability, security, deployment, and configuration risks, and writes a Markdown code review report.",
+    outputs: [
+      "Deployed code review report in Markdown",
+      "Project inventory, detected frameworks, and git metadata",
+      "Prioritised findings with file paths and recommendations",
+    ],
+    supportsLocalSolution: false,
+    runLabel: "Review Code",
+    requiresPowerPlatform: false,
+    requiresSolution: false,
+    parameters: {
+      localPath: {
+        enabled: true,
+        label: "Code folder path",
+        placeholder: "C:\\path\\to\\deployed-code-folder",
+      },
+      solution: {
+        enabled: false,
+      },
+      reportingWindow: {
+        enabled: false,
+      },
+    },
+  },
+  {
     id: "dynamics-app-customisation-breakdown",
     displayName: "Dynamics App Customisation Breakdown",
     type: "Power Platform",
@@ -193,7 +301,7 @@ function sendText(res, status, body, contentType = "text/plain; charset=utf-8") 
 }
 
 function assertClientName(client) {
-  if (!/^[a-zA-Z0-9_-]+$/.test(client || "")) {
+  if (!/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)?$/.test(client || "")) {
     const error = new Error("Invalid client name.");
     error.status = 400;
     throw error;
@@ -202,7 +310,7 @@ function assertClientName(client) {
 
 function getClientPath(client) {
   assertClientName(client);
-  return path.join(CLIENTS_DIR, client);
+  return path.join(CLIENTS_DIR, ...String(client).split("/"));
 }
 
 async function readBody(req) {
@@ -810,18 +918,55 @@ async function listClients() {
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const clientPath = path.join(CLIENTS_DIR, entry.name);
-    const envPath = path.join(clientPath, ".env");
-    if (!fs.existsSync(envPath)) continue;
-    const env = await parseEnvFile(envPath);
+    const environments = [];
+    const rootEnvPath = path.join(clientPath, ".env");
+    if (fs.existsSync(rootEnvPath)) {
+      const env = await parseEnvFile(rootEnvPath);
+      environments.push({
+        name: entry.name,
+        ref: entry.name,
+        hasPowerPlatform: Boolean(env.PP_ENVIRONMENT_URL && env.PP_CLIENT_ID && env.PP_TENANT_ID),
+        hasGitHub: Boolean(env.GITHUB_HOST && env.GITHUB_OWNER),
+        environmentUrl: env.PP_ENVIRONMENT_URL || "",
+        tenantId: env.PP_TENANT_ID || "",
+        clientId: env.PP_CLIENT_ID || "",
+        githubHost: env.GITHUB_HOST || "",
+        githubOwner: env.GITHUB_OWNER || "",
+        githubRepo: env.GITHUB_REPO || "",
+      });
+    }
+
+    const environmentEntries = await fsp.readdir(clientPath, { withFileTypes: true });
+    for (const environmentEntry of environmentEntries) {
+      if (!environmentEntry.isDirectory()) continue;
+      if (!/^[a-zA-Z0-9_-]+$/.test(environmentEntry.name)) continue;
+      const envPath = path.join(clientPath, environmentEntry.name, ".env");
+      if (!fs.existsSync(envPath)) continue;
+      const env = await parseEnvFile(envPath);
+      environments.push({
+        name: environmentEntry.name,
+        ref: `${entry.name}/${environmentEntry.name}`,
+        hasPowerPlatform: Boolean(env.PP_ENVIRONMENT_URL && env.PP_CLIENT_ID && env.PP_TENANT_ID),
+        hasGitHub: Boolean(env.GITHUB_HOST && env.GITHUB_OWNER),
+        environmentUrl: env.PP_ENVIRONMENT_URL || "",
+        tenantId: env.PP_TENANT_ID || "",
+        clientId: env.PP_CLIENT_ID || "",
+        githubHost: env.GITHUB_HOST || "",
+        githubOwner: env.GITHUB_OWNER || "",
+        githubRepo: env.GITHUB_REPO || "",
+      });
+    }
+
+    if (!environments.length) continue;
+    environments.sort((a, b) => a.name.localeCompare(b.name));
     clients.push({
       name: entry.name,
-      hasPowerPlatform: Boolean(env.PP_ENVIRONMENT_URL && env.PP_CLIENT_ID && env.PP_TENANT_ID),
-      environmentUrl: env.PP_ENVIRONMENT_URL || "",
-      tenantId: env.PP_TENANT_ID || "",
-      clientId: env.PP_CLIENT_ID || "",
+      environments,
+      hasPowerPlatform: environments.some(environment => environment.hasPowerPlatform),
+      hasGitHub: environments.some(environment => environment.hasGitHub),
     });
   }
-  return clients;
+  return clients.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function getSkillAvailability(skill) {
@@ -1737,8 +1882,12 @@ async function getEntityByMetadataId(client, metadataId) {
   return runDataverseGet(client, `api/data/v9.2/EntityDefinitions(${metadataId})?$select=LogicalName,SchemaName,DisplayName,MetadataId,IsCustomEntity,EntitySetName`);
 }
 
+async function getEntityByLogicalName(client, entityLogicalName) {
+  return runDataverseGet(client, `api/data/v9.2/EntityDefinitions(LogicalName='${odataString(entityLogicalName)}')?$select=LogicalName,SchemaName,DisplayName,MetadataId,IsCustomEntity,EntitySetName`);
+}
+
 async function getEntityAttributesForReview(client, entityLogicalName) {
-  const payload = await runDataverseGet(client, `api/data/v9.2/EntityDefinitions(LogicalName='${entityLogicalName}')/Attributes?$select=MetadataId,LogicalName,SchemaName,AttributeType,DisplayName,IsCustomAttribute,AttributeTypeName,RequiredLevel`);
+  const payload = await runDataverseGet(client, `api/data/v9.2/EntityDefinitions(LogicalName='${entityLogicalName}')/Attributes?$select=MetadataId,LogicalName,SchemaName,AttributeType,DisplayName,IsCustomAttribute,IsPrimaryId,IsPrimaryName,AttributeTypeName,RequiredLevel`);
   return (payload.value || []).map(attribute => ({
     metadataId: normalizeGuid(attribute.MetadataId),
     logicalName: attribute.LogicalName || "",
@@ -1746,6 +1895,8 @@ async function getEntityAttributesForReview(client, entityLogicalName) {
     displayName: localizedLabel(attribute.DisplayName, attribute.LogicalName),
     attributeType: attribute.AttributeType || attribute.AttributeTypeName?.Value || "Unknown",
     isCustomAttribute: Boolean(attribute.IsCustomAttribute),
+    isPrimaryId: Boolean(attribute.IsPrimaryId),
+    isPrimaryName: Boolean(attribute.IsPrimaryName),
     requiredLevel: attribute.RequiredLevel?.Value || "",
   }));
 }
@@ -2259,6 +2410,380 @@ async function reviewSolutionOotbColumns(body) {
   };
 }
 
+function customOotbStatus(isCustom) {
+  if (isCustom === true) return "✅ Custom";
+  if (isCustom === false) return "⚠️ OOTB";
+  return "Unknown";
+}
+
+function formTypeLabel(form) {
+  const formatted = formattedValue(form, "type");
+  if (formatted && !/^\d+$/.test(String(formatted))) return String(formatted);
+  return ({
+    2: "Main",
+    5: "Mobile",
+    6: "Quick View",
+    7: "Quick Create",
+    11: "Card",
+  })[Number(form.type)] || String(form.type || "Unknown");
+}
+
+function componentCandidateTableName(component) {
+  return component.logicalName
+    || component.logicalname
+    || component.schemaName
+    || component.schemaname
+    || component.name
+    || component.displayname
+    || component.displayName
+    || "";
+}
+
+function tableReviewSummary(table) {
+  const customForms = table.forms.filter(form => !form.isManaged).length;
+  const ootbForms = table.forms.filter(form => form.isManaged).length;
+  return {
+    logicalName: table.logicalName,
+    displayName: table.displayName,
+    isCustomEntity: table.isCustomEntity,
+    tableStatus: customOotbStatus(table.isCustomEntity),
+    inSolutionAsTable: table.inSolutionAsTable,
+    formCount: table.forms.length,
+    customFormCount: customForms,
+    ootbFormCount: ootbForms,
+    forms: table.forms.map(form => ({
+      formId: form.formId,
+      name: form.name,
+      type: form.typeLabel,
+      isManaged: form.isManaged,
+      status: customOotbStatus(!form.isManaged),
+      inclusion: form.inclusions.join("; "),
+    })),
+  };
+}
+
+async function resolveFormReviewTable(client, logicalName, fallback = {}, limitations = []) {
+  const normalizedLogicalName = String(logicalName || fallback.logicalName || "").trim();
+  if (!normalizedLogicalName) {
+    return {
+      metadataId: "",
+      logicalName: "unknown",
+      schemaName: "unknown",
+      displayName: "Unknown table",
+      isCustomEntity: null,
+      inSolutionAsTable: Boolean(fallback.inSolutionAsTable),
+      componentBehavior: fallback.componentBehavior || "",
+      forms: [],
+    };
+  }
+
+  try {
+    let entity = null;
+    if (fallback.metadataId && isGuid(fallback.metadataId)) {
+      entity = await getEntityByMetadataId(client, fallback.metadataId);
+    }
+    let logical = entity?.LogicalName || entity?.logicalName || entity?.logicalname || "";
+    if (!logical && normalizedLogicalName && normalizedLogicalName !== "unknown") {
+      entity = await getEntityByLogicalName(client, normalizedLogicalName);
+      logical = entity?.LogicalName || entity?.logicalName || entity?.logicalname || normalizedLogicalName;
+    }
+    if (!logical) {
+      throw new Error(`No logical table name was returned for ${fallback.metadataId || normalizedLogicalName || "component"}.`);
+    }
+    const metadataId = entity.MetadataId || entity.metadataId || entity.metadataid || fallback.metadataId;
+    const schemaName = entity.SchemaName || entity.schemaName || entity.schemaname || logical;
+    const displayName = entity.DisplayName || entity.displayName || entity.displayname;
+    const isCustomEntity = entity.IsCustomEntity ?? entity.isCustomEntity ?? entity.iscustomentity;
+    const parsedCustomEntity = typeof isCustomEntity === "boolean"
+      ? isCustomEntity
+      : booleanish(isCustomEntity);
+    return {
+      metadataId: normalizeGuid(metadataId),
+      logicalName: logical,
+      schemaName,
+      displayName: localizedLabel(displayName, logical),
+      isCustomEntity: parsedCustomEntity,
+      inSolutionAsTable: Boolean(fallback.inSolutionAsTable),
+      componentBehavior: fallback.componentBehavior || "",
+      forms: [],
+    };
+  } catch (error) {
+    limitations.push(`Could not resolve table metadata for ${normalizedLogicalName}: ${error.message}`);
+    return {
+      metadataId: normalizeGuid(fallback.metadataId),
+      logicalName: normalizedLogicalName,
+      schemaName: normalizedLogicalName,
+      displayName: fallback.displayName || normalizedLogicalName,
+      isCustomEntity: null,
+      inSolutionAsTable: Boolean(fallback.inSolutionAsTable),
+      componentBehavior: fallback.componentBehavior || "",
+      forms: [],
+    };
+  }
+}
+
+function addFormReviewForm(formMap, rawForm, inclusion) {
+  const formId = normalizeGuid(rawForm.formid || rawForm.formId);
+  if (!formId) return;
+  const existing = formMap.get(formId);
+  if (existing) {
+    if (inclusion && !existing.inclusions.includes(inclusion)) {
+      existing.inclusions.push(inclusion);
+    }
+    return;
+  }
+
+  formMap.set(formId, {
+    formId,
+    name: rawForm.name || formId,
+    type: rawForm.type,
+    typeLabel: formTypeLabel(rawForm),
+    tableLogicalName: rawForm.objecttypecode || "",
+    isManaged: Boolean(rawForm.ismanaged),
+    createdOn: rawForm.createdon || "",
+    modifiedOn: rawForm.modifiedon || "",
+    inclusions: inclusion ? [inclusion] : [],
+  });
+}
+
+async function getSystemFormForReview(client, formId) {
+  return runDataverseGet(client, `api/data/v9.2/systemforms(${formId})?$select=formid,name,type,objecttypecode,ismanaged`);
+}
+
+async function collectFormsForTableReview(client, tableLogicalName, formMap, inclusion, limitations) {
+  try {
+    const filter = encodeURIComponent(`objecttypecode eq '${odataString(tableLogicalName)}'`);
+    const payload = await runDataverseGet(client, `api/data/v9.2/systemforms?$filter=${filter}&$select=formid,name,type,objecttypecode,ismanaged&$top=500`);
+    for (const form of payload.value || []) {
+      addFormReviewForm(formMap, form, inclusion);
+    }
+  } catch (error) {
+    limitations.push(`Could not inspect forms for table ${tableLogicalName}: ${error.message}`);
+  }
+}
+
+async function collectSolutionFormReview(client, components, limitations) {
+  const tableMap = new Map();
+  const formMap = new Map();
+  const tableComponents = components.filter(component => Number(component.componenttype) === 1 && component.objectid);
+  const formComponents = components.filter(component => [24, 60].includes(Number(component.componenttype)) && component.objectid);
+
+  for (const component of tableComponents) {
+    const metadataId = normalizeGuid(component.objectid);
+    const candidateName = componentCandidateTableName(component);
+    const table = await resolveFormReviewTable(client, candidateName, {
+      metadataId,
+      logicalName: candidateName,
+      displayName: component.displayname || component.displayName || candidateName,
+      inSolutionAsTable: true,
+      componentBehavior: componentIncludesSubcomponents(component)
+        ? "Includes subcomponents"
+        : `Root behavior ${component.rootcomponentbehavior}`,
+    }, limitations);
+    if (table.logicalName === "unknown") continue;
+    tableMap.set(table.logicalName.toLowerCase(), table);
+
+    if (componentIncludesSubcomponents(component)) {
+      await collectFormsForTableReview(
+        client,
+        table.logicalName,
+        formMap,
+        `included via table subcomponents (${table.logicalName})`,
+        limitations
+      );
+    }
+  }
+
+  for (const component of formComponents) {
+    const formId = normalizeGuid(component.objectid);
+    try {
+      const form = await getSystemFormForReview(client, formId);
+      addFormReviewForm(formMap, form, "explicit form component");
+    } catch (error) {
+      limitations.push(`Could not inspect solution form component ${formId}: ${error.message}`);
+    }
+  }
+
+  for (const form of formMap.values()) {
+    const tableKey = String(form.tableLogicalName || "unknown").toLowerCase();
+    if (!tableMap.has(tableKey)) {
+      const table = await resolveFormReviewTable(client, form.tableLogicalName, {
+        inSolutionAsTable: false,
+      }, limitations);
+      tableMap.set(table.logicalName.toLowerCase(), table);
+    }
+    const table = tableMap.get(tableKey) || tableMap.get(String(form.tableLogicalName || "unknown").toLowerCase());
+    if (table) table.forms.push(form);
+  }
+
+  const allTables = [...tableMap.values()].map(table => ({
+    ...table,
+    forms: table.forms.sort((a, b) => a.name.localeCompare(b.name)),
+  })).sort((a, b) => a.displayName.localeCompare(b.displayName));
+  const skippedCustomTables = allTables.filter(table => table.isCustomEntity === true);
+  const skippedUnresolvedTables = allTables.filter(table => table.isCustomEntity !== false && table.isCustomEntity !== true);
+  const tables = allTables.filter(table => table.isCustomEntity === false);
+
+  if (!tableComponents.length) {
+    limitations.push("No table components (component type 1) were found in the selected solution.");
+  }
+  if (skippedCustomTables.length) {
+    limitations.push(`${skippedCustomTables.length} custom table(s) were excluded because this skill only reviews forms on OOTB Dataverse tables.`);
+  }
+  if (skippedUnresolvedTables.length) {
+    limitations.push(`${skippedUnresolvedTables.length} table(s) were excluded because the table metadata could not be resolved as OOTB.`);
+  }
+  if (!formComponents.length && !allTables.some(table => table.forms.length)) {
+    limitations.push("No form components (component type 60) were found in the selected solution.");
+  }
+
+  return { tables, tableComponents, formComponents, skippedCustomTables, skippedUnresolvedTables };
+}
+
+function totalsForFormReview(tables, tableComponents, formComponents, skippedCustomTables = [], skippedUnresolvedTables = []) {
+  const forms = tables.flatMap(table => table.forms);
+  return {
+    ootbTablesReviewed: tables.length,
+    tablesReviewed: tables.length,
+    tableComponents: tableComponents.length,
+    formComponents: formComponents.length,
+    formsFound: forms.length,
+    customTablesSkipped: skippedCustomTables.length,
+    unresolvedTablesSkipped: skippedUnresolvedTables.length,
+    customTables: 0,
+    ootbTables: tables.length,
+    customForms: forms.filter(form => !form.isManaged).length,
+    ootbForms: forms.filter(form => form.isManaged).length,
+    tablesWithForms: tables.filter(table => table.forms.length).length,
+  };
+}
+
+function buildSolutionFormCustomisationReport({ client, solutionInfo, generatedAt, tables, totals, limitations }) {
+  const lines = [];
+  lines.push(`# ${solutionInfo.friendlyName} Form Customisation Review`);
+  lines.push("");
+  lines.push(`Environment/client: ${client}`);
+  lines.push(`Solution friendly name: ${solutionInfo.friendlyName}`);
+  lines.push(`Solution unique name: ${solutionInfo.uniqueName}`);
+  lines.push(`Generated on: ${generatedAt.toISOString()}`);
+  lines.push("");
+  lines.push("## Summary");
+  lines.push("");
+  lines.push("| Measure | Count |");
+  lines.push("| --- | ---: |");
+  lines.push(`| OOTB tables reviewed | ${totals.ootbTablesReviewed} |`);
+  lines.push(`| Table components in solution | ${totals.tableComponents} |`);
+  lines.push(`| Form components in solution | ${totals.formComponents} |`);
+  lines.push(`| Forms found on OOTB tables | ${totals.formsFound} |`);
+  lines.push(`| Custom tables excluded | ${totals.customTablesSkipped} |`);
+  lines.push(`| Unresolved tables excluded | ${totals.unresolvedTablesSkipped} |`);
+  lines.push(`| Custom forms | ${totals.customForms} |`);
+  lines.push(`| OOTB forms | ${totals.ootbForms} |`);
+  lines.push("");
+  lines.push("## Legend");
+  lines.push("");
+  lines.push("| Icon | Meaning | Rule |");
+  lines.push("| --- | --- | --- |");
+  lines.push("| ✅ | Custom form | Form: `ismanaged === false` |");
+  lines.push("| ⚠️ | OOTB table or form | Table: `IsCustomEntity === false`; form: `ismanaged === true` |");
+  lines.push("");
+  lines.push("## Tables and Forms");
+  lines.push("");
+  lines.push("| Table | Table Status | Form | Form Type | Form Status | Inclusion | Form ID |");
+  lines.push("| --- | --- | --- | --- | --- | --- | --- |");
+  for (const table of tables) {
+    if (!table.forms.length) {
+      lines.push(`| ${markdownCell(table.displayName)} (\`${markdownCell(table.logicalName)}\`) | ${customOotbStatus(table.isCustomEntity)} | No form component found in solution scope |  |  | ${markdownCell(table.componentBehavior || "table component")} |  |`);
+      continue;
+    }
+    for (const form of table.forms) {
+      lines.push(`| ${markdownCell(table.displayName)} (\`${markdownCell(table.logicalName)}\`) | ${customOotbStatus(table.isCustomEntity)} | ${markdownCell(form.name)} | ${markdownCell(form.typeLabel)} | ${customOotbStatus(!form.isManaged)} | ${markdownCell(form.inclusions.join("; "))} | \`${markdownCell(form.formId)}\` |`);
+    }
+  }
+  if (!tables.length) {
+    lines.push("| No OOTB Dataverse table forms were found in the selected solution |  |  |  |  |  |  |");
+  }
+  lines.push("");
+  lines.push("## Source");
+  lines.push("");
+  lines.push("- Data source: Dataverse Web API and solution component metadata");
+  lines.push("- Table scope: OOTB Dataverse tables only, where `IsCustomEntity === false`");
+  lines.push("- Form scope: explicit form components and forms under OOTB table components that include subcomponents");
+  lines.push("- Form custom rule: `ismanaged === false`");
+  lines.push("- Raw secrets included: No");
+  if (limitations.length) {
+    lines.push("");
+    lines.push("## Limitations");
+    lines.push("");
+    for (const limitation of limitations) {
+      lines.push(`- ${limitation}`);
+    }
+  }
+  lines.push("");
+  return `${lines.join("\n")}\n`;
+}
+
+async function reviewSolutionForms(body) {
+  const client = body.client || "";
+  const solution = body.solution || "";
+  assertClientName(client);
+  if (!solution) {
+    const error = new Error("Solution is required.");
+    error.status = 400;
+    throw error;
+  }
+
+  const generatedAt = new Date();
+  const limitations = [];
+  const [solutions, componentsPayload] = await Promise.all([
+    listSolutionsForClient(client),
+    runPowerPlatform(client, ["--json", "--no-cache", "solution", "components", solution]).then(parseJsonCommand),
+  ]);
+  const solutionInfo = solutions.find(item => item.uniqueName === solution) || {
+    uniqueName: solution,
+    friendlyName: solution,
+    solutionId: "",
+    isManaged: false,
+  };
+  const components = componentsPayload.value || [];
+  const {
+    tables,
+    tableComponents,
+    formComponents,
+    skippedCustomTables,
+    skippedUnresolvedTables,
+  } = await collectSolutionFormReview(client, components, limitations);
+  const totals = totalsForFormReview(tables, tableComponents, formComponents, skippedCustomTables, skippedUnresolvedTables);
+
+  const solutionSlug = slugify(solution);
+  const reportDir = path.join(getClientPath(client), "markdown", solutionSlug);
+  await fsp.mkdir(reportDir, { recursive: true });
+  const reportPath = path.join(reportDir, "form-customisation-review.md");
+  await fsp.writeFile(reportPath, buildSolutionFormCustomisationReport({
+    client,
+    solutionInfo,
+    generatedAt,
+    tables,
+    totals,
+    limitations,
+  }), "utf8");
+
+  return {
+    skillId: "solution-form-customisation-review",
+    skillName: "Review OOTB Table Forms",
+    client,
+    solution,
+    reportPath,
+    outputPath: reportPath,
+    files: [reportPath],
+    outputs: buildOutputList([{ path: reportPath, type: "Markdown Report" }]),
+    tables: tables.map(tableReviewSummary),
+    totals,
+    limitations,
+    message: `Reviewed ${totals.ootbTablesReviewed} OOTB table(s) and ${totals.formsFound} form(s); found ${totals.customForms} custom form(s) and ${totals.ootbForms} OOTB form(s).`,
+  };
+}
+
 const COMPONENT_TYPE_NAMES = {
   1: "Table",
   2: "Column",
@@ -2339,6 +2864,56 @@ function componentObjectIds(components) {
   return new Set(components
     .map(component => normalizeGuid(component.objectid))
     .filter(Boolean));
+}
+
+function combineSets(...sets) {
+  const combined = new Set();
+  for (const set of sets) {
+    for (const value of set || []) {
+      if (value) combined.add(value);
+    }
+  }
+  return combined;
+}
+
+function uniqueCount(items, getKey) {
+  const keys = new Set();
+  for (const item of items || []) {
+    const key = getKey(item);
+    if (key) keys.add(key);
+  }
+  return keys.size;
+}
+
+const DATAVERSE_GENERATED_COLUMN_NAMES = new Set([
+  "createdby",
+  "createdon",
+  "createdonbehalfby",
+  "importsequencenumber",
+  "modifiedby",
+  "modifiedon",
+  "modifiedonbehalfby",
+  "overriddencreatedon",
+  "ownerid",
+  "owningbusinessunit",
+  "owningteam",
+  "owninguser",
+  "processid",
+  "statecode",
+  "statuscode",
+  "timezoneruleversionnumber",
+  "traversedpath",
+  "utcconversiontimezonecode",
+  "versionnumber",
+]);
+
+function isDataverseGeneratedColumn(attribute, entityLogicalName = "") {
+  const logicalName = String(attribute?.logicalName || "").toLowerCase();
+  const entityName = String(entityLogicalName || "").toLowerCase();
+  if (!logicalName) return false;
+  if (attribute.isPrimaryId || attribute.isPrimaryName) return true;
+  if (entityName && logicalName === `${entityName}id`) return true;
+  return DATAVERSE_GENERATED_COLUMN_NAMES.has(logicalName);
 }
 
 function compactList(items, max = 8) {
@@ -2499,6 +3074,7 @@ async function getEntityMetadataForApp(client, component, limitations) {
       getManyToOneRelationshipsForReview(client, logicalName),
     ]);
     return {
+      metadataId: normalizeGuid(entity.MetadataId),
       logicalName,
       displayName: localizedLabel(entity.DisplayName, logicalName),
       schemaName: entity.SchemaName || logicalName,
@@ -2514,32 +3090,121 @@ async function getEntityMetadataForApp(client, component, limitations) {
   }
 }
 
-async function collectFormEvidence(client, entityNames, limitations) {
+function normalizeWebResourceName(value) {
+  return String(value || "")
+    .trim()
+    .replace(/^\$?webresource:/i, "")
+    .replace(/^\/+/, "")
+    .toLowerCase();
+}
+
+function extractFormJavaScriptEvidence(formXml) {
+  const xml = decodeXml(formXml);
+  const libraries = new Set();
+  const handlers = new Set();
+
+  for (const match of xml.matchAll(/<Library\b([^>]*)>/gi)) {
+    const attrs = parseXmlAttributes(match[1]);
+    const library = attrs.name || attrs.libraryname || attrs.library || "";
+    if (library) libraries.add(library);
+  }
+
+  for (const match of xml.matchAll(/<Handler\b([^>]*)>/gi)) {
+    const attrs = parseXmlAttributes(match[1]);
+    const library = attrs.libraryname || attrs.library || attrs.name || "";
+    const functionName = attrs.functionname || "";
+    if (library) libraries.add(library);
+    if (functionName) {
+      handlers.add(library ? `${library}:${functionName}` : functionName);
+    }
+  }
+
+  for (const match of xml.matchAll(/\$?webresource:([^"'<>\s]+)/gi)) {
+    if (match[1]) libraries.add(match[1]);
+  }
+
+  const hasJavaScript = Boolean(
+    libraries.size ||
+    handlers.size ||
+    /formLibraries|eventHandler|libraryName|functionName|\.(?:js|mjs)\b|webresource/i.test(xml)
+  );
+
+  return {
+    hasJavaScript,
+    libraries: [...libraries].sort((a, b) => a.localeCompare(b)),
+    handlers: [...handlers].sort((a, b) => a.localeCompare(b)),
+  };
+}
+
+async function collectFormEvidence(client, entityNames, limitations, formIds = new Set()) {
   const forms = [];
+  const formMap = new Map();
+  const selectedFormIds = new Set([...formIds].map(normalizeGuid).filter(Boolean));
+
+  const addForm = (entityName, form) => {
+    const formXml = String(form.formxml || "");
+    const javascript = extractFormJavaScriptEvidence(formXml);
+    const formId = normalizeGuid(form.formid);
+    const resolvedEntityName = entityName || form.objecttypecode || "";
+    const key = formId || `${resolvedEntityName}:${form.name || ""}:${form.type || ""}`.toLowerCase();
+    const fromSelectedSolution = Boolean(formId && selectedFormIds.has(formId));
+    const existing = formMap.get(key);
+    if (existing) {
+      existing.fromSelectedSolution = existing.fromSelectedSolution || fromSelectedSolution;
+      return;
+    }
+    const evidence = {
+      formId,
+      entityName: resolvedEntityName,
+      name: form.name || "",
+      type: form.type,
+      isManaged: Boolean(form.ismanaged),
+      fromSelectedSolution,
+      hasJavaScript: javascript.hasJavaScript,
+      javascriptLibraries: javascript.libraries,
+      javascriptHandlers: javascript.handlers,
+      hasPcfOrCustomControl: /customcontrol|controlDescriptions|customControlDefaultConfig/i.test(formXml),
+      hasConditionalVisibility: /visible\s*=\s*"false"|setVisible|visibility/i.test(formXml),
+    };
+    forms.push(evidence);
+    formMap.set(key, evidence);
+  };
+
   for (const entityName of entityNames) {
     try {
       const filter = encodeURIComponent(`objecttypecode eq '${odataString(entityName)}'`);
       const payload = await runDataverseGet(client, `api/data/v9.2/systemforms?$filter=${filter}&$select=formid,name,type,formxml,ismanaged,objecttypecode&$top=200`);
       for (const form of payload.value || []) {
-        const formXml = String(form.formxml || "");
-        forms.push({
-          entityName,
-          name: form.name || "",
-          type: form.type,
-          isManaged: Boolean(form.ismanaged),
-          hasJavaScript: /formLibraries|eventHandler|\.js|webresource/i.test(formXml),
-          hasPcfOrCustomControl: /customcontrol|controlDescriptions|classid/i.test(formXml),
-          hasConditionalVisibility: /visible\s*=\s*"false"|setVisible|visibility/i.test(formXml),
-        });
+        addForm(entityName, form);
       }
     } catch (error) {
       limitations.push(`Could not inspect forms for table ${entityName}: ${error.message}`);
     }
   }
+
+  for (const formId of formIds) {
+    try {
+      const form = await runDataverseGet(client, `api/data/v9.2/systemforms(${formId})?$select=formid,name,type,formxml,ismanaged,objecttypecode`);
+      addForm(form.objecttypecode || "", form);
+    } catch (error) {
+      limitations.push(`Could not inspect selected solution form ${formId}: ${error.message}`);
+    }
+  }
+
+  const javascriptForms = forms.filter(form => form.hasJavaScript);
+  const javascriptLibraries = new Set();
+  for (const form of javascriptForms) {
+    for (const library of form.javascriptLibraries) {
+      javascriptLibraries.add(library);
+    }
+  }
+
   return {
     forms,
     total: forms.length,
-    withJavaScript: forms.filter(form => form.hasJavaScript).length,
+    javascriptForms,
+    javascriptLibraries: [...javascriptLibraries].sort((a, b) => a.localeCompare(b)),
+    withJavaScript: javascriptForms.length,
     withPcfOrCustomControl: forms.filter(form => form.hasPcfOrCustomControl).length,
     withConditionalVisibility: forms.filter(form => form.hasConditionalVisibility).length,
   };
@@ -2648,10 +3313,1252 @@ async function collectPluginStepEvidence(client, entityNames, solutionPluginStep
   };
 }
 
-async function collectWebResourceEvidence(client, solutionWebResourceIds, limitations) {
+function pluginAssemblySourceName(assembly) {
+  const formatted = formattedValue(assembly, "sourcetype");
+  if (formatted && !/^\d+$/.test(String(formatted))) return formatted;
+  return ({
+    0: "Database",
+    1: "Disk",
+    2: "Normal",
+  })[Number(assembly.sourcetype)] || String(assembly.sourcetype ?? "unknown");
+}
+
+function pluginAssemblyIsolationName(assembly) {
+  const formatted = formattedValue(assembly, "isolationmode");
+  if (formatted && !/^\d+$/.test(String(formatted))) return formatted;
+  return ({
+    1: "None",
+    2: "Sandbox",
+  })[Number(assembly.isolationmode)] || String(assembly.isolationmode ?? "unknown");
+}
+
+function pluginImageTypeName(image) {
+  const formatted = formattedValue(image, "imagetype");
+  if (formatted && !/^\d+$/.test(String(formatted))) return formatted;
+  return ({
+    0: "Pre Image",
+    1: "Post Image",
+    2: "Both",
+  })[Number(image.imagetype)] || String(image.imagetype ?? "unknown");
+}
+
+function splitPluginFieldList(value) {
+  return String(value || "")
+    .split(/[;,]/)
+    .map(item => item.trim())
+    .filter(Boolean)
+    .filter((item, index, items) => items.findIndex(other => other.toLowerCase() === item.toLowerCase()) === index)
+    .sort((a, b) => a.localeCompare(b));
+}
+
+function normalizePluginAssembly(assembly) {
+  return {
+    id: normalizeGuid(assembly.pluginassemblyid),
+    name: assembly.name || assembly.pluginassemblyid || "Unnamed assembly",
+    version: assembly.version || "",
+    culture: assembly.culture || "",
+    publicKeyToken: assembly.publickeytoken || "",
+    sourceName: pluginAssemblySourceName(assembly),
+    isolationName: pluginAssemblyIsolationName(assembly),
+    isManaged: Boolean(assembly.ismanaged),
+  };
+}
+
+function normalizePluginTypeForReview(type) {
+  return {
+    id: normalizeGuid(type.plugintypeid),
+    assemblyId: normalizeGuid(type._pluginassemblyid_value || type.pluginassemblyid?.pluginassemblyid),
+    name: type.typename || type.friendlyname || type.name || type.plugintypeid || "Unnamed plug-in type",
+    friendlyName: type.friendlyname || type.name || type.typename || "",
+    isWorkflowActivity: Boolean(type.isworkflowactivity),
+  };
+}
+
+function normalizePluginStepForReview(step) {
+  const pluginType = step.plugintypeid || {};
+  return {
+    id: normalizeGuid(step.sdkmessageprocessingstepid),
+    name: step.name || step.sdkmessageprocessingstepid || "Unnamed plug-in step",
+    pluginTypeId: normalizeGuid(pluginType.plugintypeid || step._eventhandler_value),
+    pluginTypeName: pluginType.typename || pluginType.friendlyname || formattedValue(step, "_eventhandler_value") || "unknown",
+    messageName: step.sdkmessageid?.name || formattedValue(step, "_sdkmessageid_value") || "unknown",
+    tableLogicalName: step.sdkmessagefilterid?.primaryobjecttypecode || "",
+    secondaryTableLogicalName: step.sdkmessagefilterid?.secondaryobjecttypecode || "",
+    filteringFields: splitPluginFieldList(step.filteringattributes),
+    stageName: pluginStepStageName(step),
+    modeName: pluginStepModeName(step),
+    statusName: formattedValue(step, "statuscode") || formattedValue(step, "statecode") || String(step.statuscode ?? step.statecode ?? "unknown"),
+    rank: step.rank ?? "",
+    description: step.description || "",
+  };
+}
+
+function normalizePluginStepImageForReview(image) {
+  return {
+    id: normalizeGuid(image.sdkmessageprocessingstepimageid),
+    stepId: normalizeGuid(image._sdkmessageprocessingstepid_value),
+    name: image.name || image.sdkmessageprocessingstepimageid || "Unnamed image",
+    imageTypeName: pluginImageTypeName(image),
+    alias: image.entityalias || "",
+    messagePropertyName: image.messagepropertyname || "",
+    fields: splitPluginFieldList(image.attributes),
+  };
+}
+
+async function listPluginAssembliesForReview(client, limitations) {
+  try {
+    const payload = await runDataverseGet(client, "api/data/v9.2/pluginassemblies?$select=pluginassemblyid,name,version,culture,publickeytoken,sourcetype,isolationmode,ismanaged&$top=5000");
+    return (payload.value || []).map(normalizePluginAssembly).filter(item => item.id);
+  } catch (error) {
+    limitations.push(`Could not inspect plug-in assemblies: ${error.message}`);
+    return [];
+  }
+}
+
+async function listPluginTypesForReview(client, limitations) {
+  try {
+    const payload = await runDataverseGet(client, "api/data/v9.2/plugintypes?$select=plugintypeid,name,typename,friendlyname,_pluginassemblyid_value,isworkflowactivity&$top=5000");
+    return (payload.value || []).map(normalizePluginTypeForReview).filter(item => item.id);
+  } catch (error) {
+    limitations.push(`Could not inspect plug-in types: ${error.message}`);
+    return [];
+  }
+}
+
+async function listPluginStepsForReview(client, limitations) {
+  try {
+    const payload = await runDataverseGet(
+      client,
+      "api/data/v9.2/sdkmessageprocessingsteps?$select=sdkmessageprocessingstepid,name,stage,mode,rank,statuscode,statecode,filteringattributes,description,_sdkmessageid_value,_sdkmessagefilterid_value,_eventhandler_value&$expand=sdkmessageid($select=name),sdkmessagefilterid($select=primaryobjecttypecode,secondaryobjecttypecode),plugintypeid($select=plugintypeid,typename,name,friendlyname)&$top=5000"
+    );
+    return (payload.value || []).map(normalizePluginStepForReview).filter(item => item.id);
+  } catch (error) {
+    limitations.push(`Could not inspect plug-in steps: ${error.message}`);
+    return [];
+  }
+}
+
+async function getPluginStepForReviewById(client, stepId) {
+  const step = await runDataverseGet(
+    client,
+    `api/data/v9.2/sdkmessageprocessingsteps(${stepId})?$select=sdkmessageprocessingstepid,name,stage,mode,rank,statuscode,statecode,filteringattributes,description,_sdkmessageid_value,_sdkmessagefilterid_value,_eventhandler_value&$expand=sdkmessageid($select=name),sdkmessagefilterid($select=primaryobjecttypecode,secondaryobjecttypecode),plugintypeid($select=plugintypeid,typename,name,friendlyname)`
+  );
+  return normalizePluginStepForReview(step);
+}
+
+async function listPluginStepImagesForReview(client, limitations) {
+  try {
+    const payload = await runDataverseGet(client, "api/data/v9.2/sdkmessageprocessingstepimages?$select=sdkmessageprocessingstepimageid,name,imagetype,entityalias,attributes,messagepropertyname,_sdkmessageprocessingstepid_value&$top=5000");
+    return (payload.value || []).map(normalizePluginStepImageForReview).filter(item => item.id);
+  } catch (error) {
+    limitations.push(`Could not inspect plug-in step images: ${error.message}`);
+    return [];
+  }
+}
+
+async function resolvePluginTableInfo(client, tableLogicalNames, limitations) {
+  const tableInfo = new Map();
+  const uniqueNames = [...new Set(tableLogicalNames
+    .map(name => String(name || "").trim())
+    .filter(Boolean)
+    .filter(name => !["none", "unknown"].includes(name.toLowerCase())))]
+    .sort((a, b) => a.localeCompare(b));
+
+  for (const tableLogicalName of uniqueNames) {
+    const fallback = {
+      logicalName: tableLogicalName,
+      displayName: tableLogicalName,
+      attributes: new Map(),
+    };
+    try {
+      const entity = await getEntityByLogicalName(client, tableLogicalName);
+      fallback.logicalName = entity.LogicalName || tableLogicalName;
+      fallback.displayName = localizedLabel(entity.DisplayName, fallback.logicalName);
+    } catch (error) {
+      limitations.push(`Could not resolve table metadata for plug-in table ${tableLogicalName}: ${error.message}`);
+    }
+
+    try {
+      const attributes = await getEntityAttributesForReview(client, tableLogicalName);
+      fallback.attributes = new Map(attributes.map(attribute => [
+        String(attribute.logicalName || "").toLowerCase(),
+        attribute,
+      ]));
+    } catch (error) {
+      limitations.push(`Could not resolve field metadata for plug-in table ${tableLogicalName}: ${error.message}`);
+    }
+
+    tableInfo.set(tableLogicalName.toLowerCase(), fallback);
+  }
+
+  return tableInfo;
+}
+
+function pluginTableLabel(tableLogicalName, tableInfo) {
+  const logicalName = String(tableLogicalName || "").trim();
+  if (!logicalName) return "Not table-specific";
+  const table = tableInfo.get(logicalName.toLowerCase());
+  if (!table) return logicalName;
+  return `${table.displayName || table.logicalName} (${table.logicalName || logicalName})`;
+}
+
+function pluginFieldLabels(fields, tableLogicalName, tableInfo) {
+  const table = tableInfo.get(String(tableLogicalName || "").toLowerCase());
+  return fields.map(field => {
+    const attribute = table?.attributes?.get(String(field || "").toLowerCase());
+    if (!attribute) return field;
+    const displayName = attribute.displayName || attribute.logicalName || field;
+    return `${displayName} (${attribute.logicalName || field})`;
+  });
+}
+
+function pluginFilteringFieldsLabel(step, tableInfo) {
+  if (step.filteringFields.length) {
+    return compactList(pluginFieldLabels(step.filteringFields, step.tableLogicalName, tableInfo));
+  }
+  return String(step.messageName || "").toLowerCase() === "update"
+    ? "All fields (no filtering attributes declared)"
+    : "Not field-filtered";
+}
+
+function pluginImageFieldsLabel(images, tableLogicalName, tableInfo) {
+  if (!images.length) return "No step images";
+  const fields = [...new Set(images.flatMap(image => image.fields).map(field => field.toLowerCase()))]
+    .map(lowerField => images.flatMap(image => image.fields).find(field => field.toLowerCase() === lowerField))
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b));
+  if (!fields.length) return "Step images registered without field list";
+  return compactList(pluginFieldLabels(fields, tableLogicalName, tableInfo));
+}
+
+function pluginImageSummary(images, tableLogicalName, tableInfo) {
+  if (!images.length) return "No step images";
+  return compactList(images.map(image => {
+    const fields = image.fields.length
+      ? compactList(pluginFieldLabels(image.fields, tableLogicalName, tableInfo), 5)
+      : "no field list";
+    return `${image.name} (${image.imageTypeName}${image.alias ? `, alias ${image.alias}` : ""}: ${fields})`;
+  }), 5);
+}
+
+function solutionComponentIdSet(components, type) {
+  return componentIdsByType(components, type);
+}
+
+async function collectSolutionPluginAssemblyReview(client, components, limitations) {
+  const assemblyComponentIds = solutionComponentIdSet(components, 91);
+  const typeComponentIds = solutionComponentIdSet(components, 90);
+  const stepComponentIds = solutionComponentIdSet(components, 92);
+  const imageComponentIds = solutionComponentIdSet(components, 93);
+
+  const [assemblies, types, steps, images] = await Promise.all([
+    listPluginAssembliesForReview(client, limitations),
+    listPluginTypesForReview(client, limitations),
+    listPluginStepsForReview(client, limitations),
+    listPluginStepImagesForReview(client, limitations),
+  ]);
+
+  const assemblyMap = new Map(assemblies.map(assembly => [assembly.id, assembly]));
+  const typeMap = new Map(types.map(type => [type.id, type]));
+  const imageStepIds = new Set(images
+    .filter(image => imageComponentIds.has(image.id))
+    .map(image => image.stepId)
+    .filter(Boolean));
+  const stepMap = new Map(steps.map(step => [step.id, step]));
+  for (const stepId of [...new Set([...stepComponentIds, ...imageStepIds])]) {
+    if (stepMap.has(stepId)) continue;
+    try {
+      const step = await getPluginStepForReviewById(client, stepId);
+      if (step.id) stepMap.set(step.id, step);
+    } catch (error) {
+      limitations.push(`Could not inspect selected solution plug-in step ${stepId}: ${error.message}`);
+    }
+  }
+  const availableSteps = [...stepMap.values()];
+
+  const selectedTypeIds = new Set([...typeComponentIds]);
+  for (const type of types) {
+    if (assemblyComponentIds.has(type.assemblyId)) selectedTypeIds.add(type.id);
+  }
+
+  const selectedSteps = availableSteps.filter(step => (
+    stepComponentIds.has(step.id)
+    || imageStepIds.has(step.id)
+    || selectedTypeIds.has(step.pluginTypeId)
+  ));
+
+  for (const step of selectedSteps) {
+    if (step.pluginTypeId) selectedTypeIds.add(step.pluginTypeId);
+  }
+
+  const selectedAssemblyIds = new Set([...assemblyComponentIds]);
+  for (const typeId of selectedTypeIds) {
+    const type = typeMap.get(typeId);
+    if (type?.assemblyId) selectedAssemblyIds.add(type.assemblyId);
+  }
+
+  const selectedTypes = [...selectedTypeIds]
+    .map(typeId => typeMap.get(typeId))
+    .filter(Boolean)
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const imagesByStep = new Map();
+  for (const image of images) {
+    if (!selectedSteps.some(step => step.id === image.stepId)) continue;
+    if (!imagesByStep.has(image.stepId)) imagesByStep.set(image.stepId, []);
+    imagesByStep.get(image.stepId).push(image);
+  }
+  for (const stepImages of imagesByStep.values()) {
+    stepImages.sort((a, b) => `${a.imageTypeName} ${a.name}`.localeCompare(`${b.imageTypeName} ${b.name}`));
+  }
+
+  const tableInfo = await resolvePluginTableInfo(client, selectedSteps.map(step => step.tableLogicalName), limitations);
+
+  const stepRows = selectedSteps
+    .map(step => {
+      const type = typeMap.get(step.pluginTypeId);
+      const assembly = assemblyMap.get(type?.assemblyId || "");
+      const stepImages = imagesByStep.get(step.id) || [];
+      const imageFields = [...new Set(stepImages.flatMap(image => image.fields).map(field => field.toLowerCase()))]
+        .map(lowerField => stepImages.flatMap(image => image.fields).find(field => field.toLowerCase() === lowerField))
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b));
+      return {
+        assemblyId: assembly?.id || type?.assemblyId || "",
+        assemblyName: assembly?.name || "Assembly not resolved",
+        pluginTypeId: type?.id || step.pluginTypeId,
+        pluginTypeName: type?.name || step.pluginTypeName,
+        stepId: step.id,
+        stepName: step.name,
+        messageName: step.messageName,
+        tableLogicalName: step.tableLogicalName,
+        tableName: pluginTableLabel(step.tableLogicalName, tableInfo),
+        secondaryTableLogicalName: step.secondaryTableLogicalName,
+        filteringFields: step.filteringFields,
+        filteringFieldsLabel: pluginFilteringFieldsLabel(step, tableInfo),
+        imageFields,
+        imageFieldsLabel: pluginImageFieldsLabel(stepImages, step.tableLogicalName, tableInfo),
+        images: stepImages,
+        imageSummary: pluginImageSummary(stepImages, step.tableLogicalName, tableInfo),
+        stageName: step.stageName,
+        modeName: step.modeName,
+        statusName: step.statusName,
+        rank: step.rank,
+        description: step.description,
+      };
+    })
+    .sort((a, b) => `${a.assemblyName} ${a.pluginTypeName} ${a.stepName}`.localeCompare(`${b.assemblyName} ${b.pluginTypeName} ${b.stepName}`));
+
+  const selectedAssemblies = [...selectedAssemblyIds]
+    .map(assemblyId => assemblyMap.get(assemblyId) || {
+      id: assemblyId,
+      name: "Assembly not resolved",
+      version: "",
+      culture: "",
+      publicKeyToken: "",
+      sourceName: "unknown",
+      isolationName: "unknown",
+      isManaged: null,
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const assemblySummaries = selectedAssemblies.map(assembly => ({
+    ...assembly,
+    pluginTypes: selectedTypes.filter(type => type.assemblyId === assembly.id),
+    steps: stepRows.filter(row => row.assemblyId === assembly.id),
+  }));
+
+  return {
+    assemblies: assemblySummaries,
+    pluginTypes: selectedTypes,
+    stepRows,
+    componentCounts: {
+      assemblies: assemblyComponentIds.size,
+      pluginTypes: typeComponentIds.size,
+      steps: stepComponentIds.size,
+      images: imageComponentIds.size,
+    },
+  };
+}
+
+function buildPluginAssemblyStepReviewReport({ client, solutionInfo, generatedAt, assemblies, stepRows, totals, limitations }) {
+  const lines = [];
+  lines.push(`# ${solutionInfo.friendlyName} Plug-in Assembly and Step Review`);
+  lines.push("");
+  lines.push(`Environment/client: ${client}`);
+  lines.push(`Solution friendly name: ${solutionInfo.friendlyName}`);
+  lines.push(`Solution unique name: ${solutionInfo.uniqueName}`);
+  lines.push(`Generated on: ${generatedAt.toISOString()}`);
+  lines.push("");
+  lines.push("## Summary");
+  lines.push("");
+  lines.push("| Measure | Count |");
+  lines.push("| --- | ---: |");
+  lines.push(`| Plug-in assemblies listed | ${totals.assemblies} |`);
+  lines.push(`| Plug-in types listed | ${totals.pluginTypes} |`);
+  lines.push(`| Plug-in steps listed | ${totals.steps} |`);
+  lines.push(`| Steps with table-specific registration | ${totals.tableSpecificSteps} |`);
+  lines.push(`| Steps with filtering fields declared | ${totals.stepsWithFilteringFields} |`);
+  lines.push(`| Step images listed | ${totals.images} |`);
+  lines.push("");
+  lines.push("## Plug-in Assemblies");
+  lines.push("");
+  lines.push("| Assembly | Managed | Version | Isolation | Source | Plug-in Types | Steps |");
+  lines.push("| --- | --- | --- | --- | --- | ---: | ---: |");
+  for (const assembly of assemblies) {
+    lines.push(`| ${markdownCell(assembly.name)} | ${assembly.isManaged === null ? "Unknown" : assembly.isManaged ? "Yes" : "No"} | ${markdownCell(assembly.version || "unknown")} | ${markdownCell(assembly.isolationName || "unknown")} | ${markdownCell(assembly.sourceName || "unknown")} | ${assembly.pluginTypes.length} | ${assembly.steps.length} |`);
+  }
+  if (!assemblies.length) {
+    lines.push("| No plug-in assemblies found in the selected solution |  |  |  |  | 0 | 0 |");
+  }
+  lines.push("");
+  lines.push("## Plug-in Steps");
+  lines.push("");
+  lines.push("| Assembly | Plug-in Type | Step | Message | Table | Filtering Fields | Image Fields | Stage | Mode | Status |");
+  lines.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+  for (const row of stepRows) {
+    lines.push(`| ${markdownCell(row.assemblyName)} | ${markdownCell(row.pluginTypeName)} | ${markdownCell(row.stepName)} | ${markdownCell(row.messageName)} | ${markdownCell(row.tableName)} | ${markdownCell(row.filteringFieldsLabel)} | ${markdownCell(row.imageFieldsLabel)} | ${markdownCell(row.stageName)} | ${markdownCell(row.modeName)} | ${markdownCell(row.statusName)} |`);
+  }
+  if (!stepRows.length) {
+    lines.push("| No plug-in steps found for the selected solution assemblies/types/steps |  |  |  |  |  |  |  |  |  |");
+  }
+  lines.push("");
+  lines.push("## Step Image Details");
+  lines.push("");
+  lines.push("| Assembly | Step | Images |");
+  lines.push("| --- | --- | --- |");
+  for (const row of stepRows.filter(row => row.images.length)) {
+    lines.push(`| ${markdownCell(row.assemblyName)} | ${markdownCell(row.stepName)} | ${markdownCell(row.imageSummary)} |`);
+  }
+  if (!stepRows.some(row => row.images.length)) {
+    lines.push("| No plug-in step images found for listed steps |  |  |");
+  }
+  lines.push("");
+  lines.push("## Assembly Details");
+  lines.push("");
+  for (const assembly of assemblies) {
+    lines.push(`### ${assembly.name}`);
+    lines.push("");
+    lines.push("| Plug-in Type | Steps | Tables Impacted |");
+    lines.push("| --- | ---: | --- |");
+    for (const type of assembly.pluginTypes) {
+      const typeSteps = assembly.steps.filter(row => row.pluginTypeId === type.id);
+      const tables = [...new Set(typeSteps.map(row => row.tableName).filter(Boolean))];
+      lines.push(`| ${markdownCell(type.name)} | ${typeSteps.length} | ${markdownCell(compactList(tables))} |`);
+    }
+    if (!assembly.pluginTypes.length) {
+      lines.push("| No plug-in types resolved for this assembly | 0 |  |");
+    }
+    lines.push("");
+  }
+  lines.push("## Source");
+  lines.push("");
+  lines.push("- Data source: Dataverse solution components, plug-in assemblies, plug-in types, SDK message processing steps, SDK message filters, and plug-in step images.");
+  lines.push("- Table rule: the impacted table is read from the step SDK message filter primary object type code.");
+  lines.push("- Field rule: filtering fields come from step filtering attributes; image fields come from plug-in step image attributes.");
+  lines.push("- Empty update filtering fields mean the update step is not field-filtered and may run for any updated field.");
+  lines.push("- Raw secrets included: No");
+  if (limitations.length) {
+    lines.push("");
+    lines.push("## Limitations");
+    lines.push("");
+    for (const limitation of limitations) {
+      lines.push(`- ${limitation}`);
+    }
+  }
+  lines.push("");
+  return `${lines.join("\n")}\n`;
+}
+
+async function reviewSolutionPluginAssemblies(body) {
+  const client = body.client || "";
+  const solution = body.solution || "";
+  assertClientName(client);
+  if (!solution) {
+    const error = new Error("Solution is required.");
+    error.status = 400;
+    throw error;
+  }
+
+  const generatedAt = new Date();
+  const limitations = [];
+  const [solutions, componentsPayload] = await Promise.all([
+    listSolutionsForClient(client),
+    runPowerPlatform(client, ["--json", "--no-cache", "solution", "components", solution]).then(parseJsonCommand),
+  ]);
+  const solutionInfo = solutions.find(item => item.uniqueName === solution) || {
+    uniqueName: solution,
+    friendlyName: solution,
+    solutionId: "",
+    isManaged: false,
+  };
+  const components = componentsPayload.value || [];
+  const { assemblies, pluginTypes, stepRows, componentCounts } = await collectSolutionPluginAssemblyReview(client, components, limitations);
+  const totals = {
+    assemblies: assemblies.length,
+    pluginTypes: pluginTypes.length,
+    steps: stepRows.length,
+    tableSpecificSteps: stepRows.filter(row => row.tableLogicalName).length,
+    stepsWithFilteringFields: stepRows.filter(row => row.filteringFields.length).length,
+    images: stepRows.reduce((sum, row) => sum + row.images.length, 0),
+    solutionAssemblyComponents: componentCounts.assemblies,
+    solutionPluginTypeComponents: componentCounts.pluginTypes,
+    solutionPluginStepComponents: componentCounts.steps,
+    solutionPluginStepImageComponents: componentCounts.images,
+  };
+
+  const solutionSlug = slugify(solution);
+  const reportDir = path.join(getClientPath(client), "markdown", solutionSlug);
+  await fsp.mkdir(reportDir, { recursive: true });
+  const reportPath = path.join(reportDir, "plugin-assembly-step-review.md");
+  await fsp.writeFile(reportPath, buildPluginAssemblyStepReviewReport({
+    client,
+    solutionInfo,
+    generatedAt,
+    assemblies,
+    stepRows,
+    totals,
+    limitations,
+  }), "utf8");
+
+  return {
+    skillId: "solution-plugin-assembly-step-review",
+    skillName: "Review Plug-in Assemblies",
+    client,
+    solution,
+    reportPath,
+    outputPath: reportPath,
+    files: [reportPath],
+    outputs: buildOutputList([{ path: reportPath, type: "Markdown Report" }]),
+    assemblies,
+    stepRows,
+    totals,
+    limitations,
+    message: `Documented ${stepRows.length} plug-in step(s) across ${assemblies.length} plug-in assembl${assemblies.length === 1 ? "y" : "ies"}.`,
+  };
+}
+
+const CODE_REVIEW_SKIP_DIRS = new Set([
+  ".git",
+  ".hg",
+  ".svn",
+  "node_modules",
+  "bower_components",
+  "dist",
+  "build",
+  "coverage",
+  ".next",
+  ".nuxt",
+  ".output",
+  "bin",
+  "obj",
+  "target",
+  ".terraform",
+  ".venv",
+  "venv",
+  "env",
+  "__pycache__",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".gradle",
+]);
+
+const CODE_REVIEW_TEXT_EXTENSIONS = new Set([
+  ".js",
+  ".jsx",
+  ".ts",
+  ".tsx",
+  ".mjs",
+  ".cjs",
+  ".json",
+  ".cs",
+  ".csproj",
+  ".sln",
+  ".vb",
+  ".py",
+  ".ps1",
+  ".psm1",
+  ".java",
+  ".kt",
+  ".go",
+  ".rs",
+  ".php",
+  ".rb",
+  ".yml",
+  ".yaml",
+  ".xml",
+  ".config",
+  ".props",
+  ".targets",
+  ".html",
+  ".css",
+  ".scss",
+  ".sql",
+  ".sh",
+  ".bash",
+  ".dockerfile",
+  ".tf",
+  ".md",
+  ".txt",
+]);
+
+const CODE_REVIEW_SPECIAL_FILES = new Set([
+  "dockerfile",
+  "makefile",
+  "package.json",
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "requirements.txt",
+  "pyproject.toml",
+  "poetry.lock",
+  "pom.xml",
+  "build.gradle",
+  "gradlew",
+  ".gitignore",
+  ".dockerignore",
+  "appsettings.json",
+  "appsettings.development.json",
+  "web.config",
+  "readme.md",
+  ".env",
+  ".env.local",
+  ".env.production",
+]);
+
+const CODE_REVIEW_MAX_FILES = 2500;
+const CODE_REVIEW_MAX_READ_BYTES = 512 * 1024;
+const CODE_REVIEW_MAX_FINDINGS = 200;
+
+function isReviewableCodeFile(filePath) {
+  const base = path.basename(filePath).toLowerCase();
+  const ext = path.extname(filePath).toLowerCase();
+  return CODE_REVIEW_SPECIAL_FILES.has(base) || CODE_REVIEW_TEXT_EXTENSIONS.has(ext);
+}
+
+function isEnvironmentSecretFile(filePath) {
+  const base = path.basename(filePath).toLowerCase();
+  return base === ".env" || /^\.env\.(?!example$|sample$|template$)/i.test(base);
+}
+
+function codeReviewRelative(root, filePath) {
+  return path.relative(root, filePath).replace(/\\/g, "/") || ".";
+}
+
+async function walkCodeReviewFiles(root, limitations) {
+  const files = [];
+  let skippedBySize = 0;
+  let skippedByLimit = 0;
+
+  async function visit(current) {
+    if (files.length >= CODE_REVIEW_MAX_FILES) {
+      skippedByLimit += 1;
+      return;
+    }
+    let entries = [];
+    try {
+      entries = await fsp.readdir(current, { withFileTypes: true });
+    } catch (error) {
+      limitations.push(`Could not read folder ${current}: ${error.message}`);
+      return;
+    }
+
+    for (const entry of entries) {
+      if (files.length >= CODE_REVIEW_MAX_FILES) {
+        skippedByLimit += 1;
+        return;
+      }
+      const fullPath = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (CODE_REVIEW_SKIP_DIRS.has(entry.name.toLowerCase())) continue;
+        await visit(fullPath);
+        continue;
+      }
+      if (!entry.isFile() || !isReviewableCodeFile(fullPath)) continue;
+      let stat;
+      try {
+        stat = await fsp.stat(fullPath);
+      } catch (error) {
+        limitations.push(`Could not stat file ${codeReviewRelative(root, fullPath)}: ${error.message}`);
+        continue;
+      }
+      if (stat.size > CODE_REVIEW_MAX_READ_BYTES) {
+        skippedBySize += 1;
+        continue;
+      }
+      files.push({
+        path: fullPath,
+        relativePath: codeReviewRelative(root, fullPath),
+        extension: path.extname(fullPath).toLowerCase() || path.basename(fullPath).toLowerCase(),
+        size: stat.size,
+      });
+    }
+  }
+
+  await visit(root);
+  if (skippedBySize) limitations.push(`${skippedBySize} file(s) were skipped because they exceeded ${CODE_REVIEW_MAX_READ_BYTES} bytes.`);
+  if (skippedByLimit) limitations.push(`File scan stopped after ${CODE_REVIEW_MAX_FILES} reviewable file(s).`);
+  return files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+}
+
+async function readCodeReviewText(file, limitations) {
+  if (isEnvironmentSecretFile(file.path)) return "";
+  try {
+    return (await fsp.readFile(file.path, "utf8")).replace(/^\uFEFF/, "");
+  } catch (error) {
+    limitations.push(`Could not read ${file.relativePath}: ${error.message}`);
+    return "";
+  }
+}
+
+function addCodeFinding(findings, finding) {
+  if (findings.length >= CODE_REVIEW_MAX_FINDINGS) return;
+  const key = [
+    finding.severity,
+    finding.category,
+    finding.file,
+    finding.line || "",
+    finding.title,
+  ].join("|").toLowerCase();
+  if (findings.some(existing => [
+    existing.severity,
+    existing.category,
+    existing.file,
+    existing.line || "",
+    existing.title,
+  ].join("|").toLowerCase() === key)) return;
+  findings.push({
+    severity: finding.severity || "Low",
+    category: finding.category || "Code quality",
+    file: finding.file || "",
+    line: finding.line || "",
+    title: finding.title || "",
+    recommendation: finding.recommendation || "",
+  });
+}
+
+function lineLooksPlaceholder(line) {
+  return /example|sample|placeholder|changeme|your-|<|>|xxx|todo|dummy|null|undefined/i.test(line);
+}
+
+function lineLooksLikeReviewRule(line) {
+  return /\/.+\.test\((compact|line)\)/.test(line)
+    || /^const\s+\w+\s*=\s*\/.+\/[a-z]*;?$/.test(line);
+}
+
+function analyzeCodeFile(file, text, findings) {
+  if (isEnvironmentSecretFile(file.path)) {
+    addCodeFinding(findings, {
+      severity: "Medium",
+      category: "Secrets",
+      file: file.relativePath,
+      title: "Environment file is present in the deployed folder",
+      recommendation: "Confirm this file is intended for deployment and contains no secrets. Prefer deployment-time environment variables or a managed secret store.",
+    });
+    return;
+  }
+
+  const lines = text.split(/\r?\n/);
+  let consoleLogCount = 0;
+  let todoCount = 0;
+  let emptyCatchCount = 0;
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const lineNumber = index + 1;
+    const line = lines[index];
+    const compact = line.trim();
+    if (!compact) continue;
+
+    if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/i.test(compact)) {
+      addCodeFinding(findings, {
+        severity: "High",
+        category: "Secrets",
+        file: file.relativePath,
+        line: lineNumber,
+        title: "Private key material appears to be present",
+        recommendation: "Remove private keys from deployed source and rotate the credential. Store private keys in a managed secret store.",
+      });
+    }
+
+    if (/(password|passwd|pwd|secret|token|api[_-]?key|client[_-]?secret|connectionstring)\s*[:=]\s*["'][^"']{8,}["']/i.test(compact) && !lineLooksPlaceholder(compact)) {
+      addCodeFinding(findings, {
+        severity: "High",
+        category: "Secrets",
+        file: file.relativePath,
+        line: lineNumber,
+        title: "Possible hard-coded secret or token",
+        recommendation: "Move secrets into a managed secret store or environment variable and rotate the exposed value if it has been deployed.",
+      });
+    }
+
+    if (/(Server|Data Source)\s*=.+;(User ID|User Id|UID)\s*=.+;(Password|PWD)\s*=/i.test(compact)) {
+      addCodeFinding(findings, {
+        severity: "High",
+        category: "Secrets",
+        file: file.relativePath,
+        line: lineNumber,
+        title: "Connection string appears to include embedded credentials",
+        recommendation: "Use managed identity or a secret store reference rather than deploying database credentials in source/config.",
+      });
+    }
+
+    if (!/xmlns\s*=/.test(compact) && /["'`]http:\/\/(?!localhost\b|127\.0\.0\.1\b|0\.0\.0\.0\b|www\.w3\.org\b|schemas\.)[a-z0-9.-]+/i.test(compact)) {
+      addCodeFinding(findings, {
+        severity: "Medium",
+        category: "Transport security",
+        file: file.relativePath,
+        line: lineNumber,
+        title: "Plain HTTP URL found",
+        recommendation: "Use HTTPS for external calls unless this is a documented internal-only endpoint protected by another channel.",
+      });
+    }
+
+    if (/\beval\s*\(|new Function\s*\(/.test(compact)) {
+      addCodeFinding(findings, {
+        severity: "High",
+        category: "Injection risk",
+        file: file.relativePath,
+        line: lineNumber,
+        title: "Dynamic code execution detected",
+        recommendation: "Avoid dynamic code execution. Replace with explicit parsing or a constrained command map.",
+      });
+    }
+
+    if (/child_process\.(exec|execSync)\s*\(|\bProcess\.Start\s*\(/i.test(compact)) {
+      addCodeFinding(findings, {
+        severity: "Medium",
+        category: "Command execution",
+        file: file.relativePath,
+        line: lineNumber,
+        title: "Shell or process execution found",
+        recommendation: "Review input handling around process execution and prefer argument arrays over interpolated shell commands.",
+      });
+    }
+
+    if (!lineLooksLikeReviewRule(compact) && (/["'`]\s*(SELECT|UPDATE|DELETE|INSERT)\b.+(\+|\$\{|String\.Format|format\()/i.test(compact) || /ExecuteSqlRaw\s*\(\s*\$?"/i.test(compact))) {
+      addCodeFinding(findings, {
+        severity: "High",
+        category: "SQL injection",
+        file: file.relativePath,
+        line: lineNumber,
+        title: "SQL appears to be built dynamically",
+        recommendation: "Use parameterised queries or ORM parameter binding for user-controlled values.",
+      });
+    }
+
+    if (!lineLooksLikeReviewRule(compact) && /rejectUnauthorized\s*:\s*false|TrustServerCertificate\s*=\s*True|ValidateIssuer\s*=\s*false|ServerCertificateCustomValidationCallback.+true/i.test(compact)) {
+      addCodeFinding(findings, {
+        severity: "High",
+        category: "Transport security",
+        file: file.relativePath,
+        line: lineNumber,
+        title: "TLS or certificate validation appears to be disabled",
+        recommendation: "Enable certificate validation and fix the certificate trust chain rather than bypassing validation.",
+      });
+    }
+
+    if (!lineLooksLikeReviewRule(compact) && /Access-Control-Allow-Origin.+\*|cors\s*\(\s*{[^}]*origin\s*:\s*["']\*["']/i.test(compact)) {
+      addCodeFinding(findings, {
+        severity: "Medium",
+        category: "Web security",
+        file: file.relativePath,
+        line: lineNumber,
+        title: "Wildcard CORS configuration found",
+        recommendation: "Restrict CORS origins to known domains and document any deliberate public API exposure.",
+      });
+    }
+
+    if (/console\.log\s*\(/.test(compact)) consoleLogCount += 1;
+    if (/\b(TODO|FIXME|HACK)\b/i.test(compact)) todoCount += 1;
+    if (/catch\s*(\([^)]*\))?\s*{\s*}/i.test(compact)) emptyCatchCount += 1;
+  }
+
+  if (consoleLogCount >= 5) {
+    addCodeFinding(findings, {
+      severity: "Low",
+      category: "Logging",
+      file: file.relativePath,
+      title: `${consoleLogCount} console.log statements found`,
+      recommendation: "Replace ad hoc console logging with structured logging and remove noisy deployment diagnostics.",
+    });
+  }
+  if (todoCount) {
+    addCodeFinding(findings, {
+      severity: "Low",
+      category: "Maintainability",
+      file: file.relativePath,
+      title: `${todoCount} TODO/FIXME/HACK marker(s) found`,
+      recommendation: "Review open markers before accepting the deployed code as production-ready.",
+    });
+  }
+  if (emptyCatchCount) {
+    addCodeFinding(findings, {
+      severity: "Medium",
+      category: "Reliability",
+      file: file.relativePath,
+      title: `${emptyCatchCount} empty catch block(s) found`,
+      recommendation: "Log, handle, or rethrow exceptions so operational failures are diagnosable.",
+    });
+  }
+}
+
+function codeReviewExtensionInventory(files) {
+  const counts = new Map();
+  for (const file of files) {
+    counts.set(file.extension, (counts.get(file.extension) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([extension, count]) => ({ extension, count }))
+    .sort((a, b) => b.count - a.count || a.extension.localeCompare(b.extension));
+}
+
+function detectCodeReviewProject(root, files, fileTextByPath, findings) {
+  const byName = new Map(files.map(file => [file.relativePath.toLowerCase(), file]));
+  const hasFile = name => byName.has(name.toLowerCase()) || files.some(file => path.basename(file.relativePath).toLowerCase() === name.toLowerCase());
+  const projectTypes = [];
+  const frameworks = new Set();
+  const packageFile = byName.get("package.json");
+
+  if (packageFile) {
+    projectTypes.push("Node.js / JavaScript");
+    try {
+      const packageJson = JSON.parse(fileTextByPath.get(packageFile.relativePath) || "{}");
+      const deps = { ...(packageJson.dependencies || {}), ...(packageJson.devDependencies || {}) };
+      for (const [name] of Object.entries(deps)) {
+        if (["react", "next", "vue", "angular", "express", "fastify", "koa", "vite", "typescript"].includes(name)) frameworks.add(name);
+      }
+      if (!packageJson.scripts?.test) {
+        addCodeFinding(findings, {
+          severity: "Low",
+          category: "Testing",
+          file: "package.json",
+          title: "No npm test script declared",
+          recommendation: "Add a repeatable test script so deployed code can be verified consistently.",
+        });
+      }
+    } catch {
+      addCodeFinding(findings, {
+        severity: "Medium",
+        category: "Build metadata",
+        file: "package.json",
+        title: "package.json could not be parsed",
+        recommendation: "Fix package metadata so dependency and script checks can run reliably.",
+      });
+    }
+    if (!hasFile("package-lock.json") && !hasFile("pnpm-lock.yaml") && !hasFile("yarn.lock")) {
+      addCodeFinding(findings, {
+        severity: "Medium",
+        category: "Dependency management",
+        file: "package.json",
+        title: "No JavaScript lockfile found",
+        recommendation: "Commit a package lockfile to make deployments reproducible.",
+      });
+    }
+  }
+
+  if (files.some(file => file.extension === ".csproj" || file.extension === ".sln")) projectTypes.push(".NET");
+  if (hasFile("requirements.txt") || hasFile("pyproject.toml")) projectTypes.push("Python");
+  if (hasFile("pom.xml") || hasFile("build.gradle")) projectTypes.push("Java / JVM");
+  if (files.some(file => file.extension === ".tf")) projectTypes.push("Terraform");
+  if (hasFile("dockerfile")) projectTypes.push("Docker");
+  if (!projectTypes.length) projectTypes.push("Unclassified source folder");
+
+  if (!hasFile("readme.md")) {
+    addCodeFinding(findings, {
+      severity: "Low",
+      category: "Documentation",
+      file: ".",
+      title: "No README.md found",
+      recommendation: "Add a short deployment and operations README for the folder under review.",
+    });
+  }
+  if (!hasFile(".gitignore")) {
+    addCodeFinding(findings, {
+      severity: "Medium",
+      category: "Repository hygiene",
+      file: ".",
+      title: "No .gitignore found",
+      recommendation: "Add a .gitignore to reduce the risk of committing build output, local config, or secrets.",
+    });
+  }
+
+  const dockerfile = files.find(file => path.basename(file.relativePath).toLowerCase() === "dockerfile");
+  if (dockerfile) {
+    const dockerText = fileTextByPath.get(dockerfile.relativePath) || "";
+    if (/^FROM\s+.+:latest\b/im.test(dockerText)) {
+      addCodeFinding(findings, {
+        severity: "Medium",
+        category: "Deployment",
+        file: dockerfile.relativePath,
+        title: "Docker image uses the latest tag",
+        recommendation: "Pin base images to an explicit version or digest for reproducible deployments.",
+      });
+    }
+    if (!/^USER\s+\S+/im.test(dockerText)) {
+      addCodeFinding(findings, {
+        severity: "Medium",
+        category: "Container security",
+        file: dockerfile.relativePath,
+        title: "Dockerfile does not declare a non-root user",
+        recommendation: "Run the container as a non-root user unless root is explicitly required and documented.",
+      });
+    }
+    if (!/^HEALTHCHECK\s+/im.test(dockerText)) {
+      addCodeFinding(findings, {
+        severity: "Low",
+        category: "Operations",
+        file: dockerfile.relativePath,
+        title: "Dockerfile has no healthcheck",
+        recommendation: "Add a healthcheck or document why health is managed externally.",
+      });
+    }
+  }
+
+  return {
+    projectTypes: [...new Set(projectTypes)].sort((a, b) => a.localeCompare(b)),
+    frameworks: [...frameworks].sort((a, b) => a.localeCompare(b)),
+  };
+}
+
+function runGitCommand(cwd, args) {
+  return new Promise(resolve => {
+    const child = spawn("git", args, { cwd, windowsHide: true });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", data => { stdout += data.toString(); });
+    child.stderr.on("data", data => { stderr += data.toString(); });
+    child.on("error", () => resolve(""));
+    child.on("close", code => {
+      resolve(code === 0 ? stdout.trim() : "");
+    });
+    setTimeout(() => {
+      try { child.kill(); } catch {}
+      resolve("");
+    }, 5000);
+  });
+}
+
+async function collectGitMetadata(root) {
+  const inside = await runGitCommand(root, ["rev-parse", "--is-inside-work-tree"]);
+  if (inside !== "true") {
+    return {
+      isGitRepo: false,
+      branch: "",
+      commit: "",
+      remote: "",
+    };
+  }
+  const [branch, commit, remote] = await Promise.all([
+    runGitCommand(root, ["rev-parse", "--abbrev-ref", "HEAD"]),
+    runGitCommand(root, ["rev-parse", "HEAD"]),
+    runGitCommand(root, ["remote", "get-url", "origin"]),
+  ]);
+  return {
+    isGitRepo: true,
+    branch,
+    commit,
+    remote,
+  };
+}
+
+function codeSeverityRank(severity) {
+  return ({ High: 0, Medium: 1, Low: 2 })[severity] ?? 3;
+}
+
+function githubConfigFromEnv(env, client) {
+  return {
+    host: env.GITHUB_HOST || "",
+    apiUrl: env.GITHUB_API_URL || "",
+    owner: env.GITHUB_OWNER || "",
+    repo: env.GITHUB_REPO || "",
+    credentialTarget: `Assurance/${client}/github`,
+    configured: Boolean(env.GITHUB_HOST && env.GITHUB_OWNER),
+  };
+}
+
+async function getClientEnvironmentConfig(client) {
+  const envPath = path.join(getClientPath(client), ".env");
+  const env = await parseEnvFile(envPath);
+  return {
+    github: githubConfigFromEnv(env, client),
+  };
+}
+
+function resolveCodeReviewFolder(localPath) {
+  const rawPath = cleanLocalPath(localPath);
+  if (!rawPath) {
+    const error = new Error("Code folder path is required.");
+    error.status = 400;
+    throw error;
+  }
+  return path.resolve(rawPath);
+}
+
+function buildCodeReviewReport({ client, sourceFolder, generatedAt, projectProfile, git, github, inventory, findings, totals, limitations }) {
+  const lines = [];
+  lines.push(`# ${path.basename(sourceFolder)} Deployed Code Review`);
+  lines.push("");
+  lines.push(`Environment/client: ${client}`);
+  lines.push(`Source folder: ${sourceFolder}`);
+  lines.push(`Generated on: ${generatedAt.toISOString()}`);
+  lines.push("");
+  lines.push("## Summary");
+  lines.push("");
+  lines.push("| Measure | Count |");
+  lines.push("| --- | ---: |");
+  lines.push(`| Reviewable files scanned | ${totals.filesScanned} |`);
+  lines.push(`| High findings | ${totals.highFindings} |`);
+  lines.push(`| Medium findings | ${totals.mediumFindings} |`);
+  lines.push(`| Low findings | ${totals.lowFindings} |`);
+  lines.push(`| Total findings | ${totals.findings} |`);
+  lines.push("");
+  lines.push("## Project Profile");
+  lines.push("");
+  lines.push("| Item | Value |");
+  lines.push("| --- | --- |");
+  lines.push(`| Project type(s) | ${markdownCell(compactList(projectProfile.projectTypes))} |`);
+  lines.push(`| Frameworks / libraries detected | ${markdownCell(compactList(projectProfile.frameworks))} |`);
+  lines.push(`| Git repository | ${git.isGitRepo ? "Yes" : "No"} |`);
+  lines.push(`| Git branch | ${markdownCell(git.branch || "Not available")} |`);
+  lines.push(`| Git commit | ${markdownCell(git.commit || "Not available")} |`);
+  lines.push(`| Git remote | ${markdownCell(git.remote || "Not available")} |`);
+  lines.push(`| GitHub config | ${github.configured ? markdownCell(`${github.host}/${github.owner}${github.repo ? `/${github.repo}` : ""}`) : "Not configured"} |`);
+  lines.push(`| GitHub credential target | ${markdownCell(github.credentialTarget)} |`);
+  lines.push("");
+  lines.push("## Findings");
+  lines.push("");
+  lines.push("| Severity | Category | File | Line | Finding | Recommendation |");
+  lines.push("| --- | --- | --- | ---: | --- | --- |");
+  for (const finding of findings) {
+    lines.push(`| ${markdownCell(finding.severity)} | ${markdownCell(finding.category)} | ${markdownCell(finding.file)} | ${markdownCell(finding.line || "")} | ${markdownCell(finding.title)} | ${markdownCell(finding.recommendation)} |`);
+  }
+  if (!findings.length) {
+    lines.push("| None |  |  |  | No findings were generated by the static review rules. | Continue with manual review for business logic and architecture risks. |");
+  }
+  lines.push("");
+  lines.push("## File Inventory");
+  lines.push("");
+  lines.push("| File Type | Count |");
+  lines.push("| --- | ---: |");
+  for (const item of inventory.extensions.slice(0, 25)) {
+    lines.push(`| ${markdownCell(item.extension)} | ${item.count} |`);
+  }
+  if (!inventory.extensions.length) lines.push("| No reviewable files found | 0 |");
+  lines.push("");
+  lines.push("## Source");
+  lines.push("");
+  lines.push("- Data source: local folder selected in the app.");
+  lines.push("- Review method: deterministic static scan for common security, reliability, dependency, deployment, and repository hygiene signals.");
+  lines.push("- Secret handling: source snippets and detected secret values are not copied into this report.");
+  lines.push("- GitHub token use: no token value is written to disk or report output. If GitHub is used later, the token should be read from Windows Credential Manager.");
+  if (limitations.length) {
+    lines.push("");
+    lines.push("## Limitations");
+    lines.push("");
+    for (const limitation of limitations) {
+      lines.push(`- ${limitation}`);
+    }
+  }
+  lines.push("");
+  return `${lines.join("\n")}\n`;
+}
+
+async function reviewDeployedCode(body) {
+  const client = body.client || "";
+  assertClientName(client);
+  const sourceFolder = resolveCodeReviewFolder(body.localPath || body.codeFolderPath || body.localSolutionPath);
+  let stat;
+  try {
+    stat = await fsp.stat(sourceFolder);
+  } catch {
+    const error = new Error(`Code folder path was not found: ${sourceFolder}`);
+    error.status = 404;
+    throw error;
+  }
+  if (!stat.isDirectory()) {
+    const error = new Error("Code review source must be a folder.");
+    error.status = 400;
+    throw error;
+  }
+
+  const generatedAt = new Date();
+  const limitations = [];
+  const config = await getClientEnvironmentConfig(client);
+  const [files, git] = await Promise.all([
+    walkCodeReviewFiles(sourceFolder, limitations),
+    collectGitMetadata(sourceFolder),
+  ]);
+
+  const findings = [];
+  const fileTextByPath = new Map();
+  for (const file of files) {
+    const text = await readCodeReviewText(file, limitations);
+    fileTextByPath.set(file.relativePath, text);
+    analyzeCodeFile(file, text, findings);
+  }
+  const projectProfile = detectCodeReviewProject(sourceFolder, files, fileTextByPath, findings);
+  findings.sort((a, b) => codeSeverityRank(a.severity) - codeSeverityRank(b.severity)
+    || String(a.file).localeCompare(String(b.file))
+    || Number(a.line || 0) - Number(b.line || 0)
+    || String(a.title).localeCompare(String(b.title)));
+
+  const totals = {
+    filesScanned: files.length,
+    findings: findings.length,
+    highFindings: findings.filter(finding => finding.severity === "High").length,
+    mediumFindings: findings.filter(finding => finding.severity === "Medium").length,
+    lowFindings: findings.filter(finding => finding.severity === "Low").length,
+  };
+  const inventory = {
+    extensions: codeReviewExtensionInventory(files),
+  };
+
+  const reportDir = path.join(getClientPath(client), "markdown", "_code-review", slugify(path.basename(sourceFolder) || "selected-folder"));
+  await fsp.mkdir(reportDir, { recursive: true });
+  const reportPath = path.join(reportDir, "deployed-code-review.md");
+  await fsp.writeFile(reportPath, buildCodeReviewReport({
+    client,
+    sourceFolder,
+    generatedAt,
+    projectProfile,
+    git,
+    github: config.github,
+    inventory,
+    findings,
+    totals,
+    limitations,
+  }), "utf8");
+
+  return {
+    skillId: "deployed-code-review",
+    skillName: "Review Deployed Code",
+    client,
+    sourceFolder,
+    reportPath,
+    outputPath: reportPath,
+    files: [reportPath],
+    outputs: buildOutputList([{ path: reportPath, type: "Markdown Report" }]),
+    projectProfile,
+    git,
+    github: config.github,
+    inventory,
+    findings,
+    totals,
+    limitations,
+    message: `Reviewed ${files.length} file(s) and found ${findings.length} finding(s).`,
+  };
+}
+
+async function collectWebResourceEvidence(client, solutionWebResourceIds, limitations, referencedNames = []) {
   try {
     const payload = await runDataverseGet(client, "api/data/v9.2/webresourceset?$select=webresourceid,name,displayname,webresourcetype,ismanaged,modifiedon&$top=5000");
-    const webResources = (payload.value || []).filter(resource => solutionWebResourceIds.has(normalizeGuid(resource.webresourceid)));
+    const referencedNameSet = new Set(referencedNames.map(normalizeWebResourceName).filter(Boolean));
+    const webResources = (payload.value || []).filter(resource => {
+      const idMatches = solutionWebResourceIds.has(normalizeGuid(resource.webresourceid));
+      const nameMatches = referencedNameSet.has(normalizeWebResourceName(resource.name))
+        || referencedNameSet.has(normalizeWebResourceName(resource.displayname));
+      return idMatches || nameMatches;
+    });
     return {
       webResources,
       javascript: webResources.filter(resource => Number(resource.webresourcetype) === 3),
@@ -2662,6 +4569,759 @@ async function collectWebResourceEvidence(client, solutionWebResourceIds, limita
     limitations.push(`Could not inspect web resource evidence: ${error.message}`);
     return { webResources: [], javascript: [], html: [], css: [] };
   }
+}
+
+function enrichFormJavaScriptMatches(formEvidence, webResourceEvidence) {
+  const javascriptResourceNames = new Set();
+  for (const resource of webResourceEvidence.javascript || []) {
+    javascriptResourceNames.add(normalizeWebResourceName(resource.name));
+    javascriptResourceNames.add(normalizeWebResourceName(resource.displayname));
+  }
+
+  for (const form of formEvidence.javascriptForms || []) {
+    form.resolvedJavascriptLibraries = (form.javascriptLibraries || [])
+      .filter(library => javascriptResourceNames.has(normalizeWebResourceName(library)));
+    form.hasResolvedJavaScriptWebResource = Boolean(form.resolvedJavascriptLibraries.length);
+  }
+
+  formEvidence.resolvedJavaScriptForms = (formEvidence.javascriptForms || [])
+    .filter(form => form.hasResolvedJavaScriptWebResource);
+  formEvidence.withResolvedJavaScript = formEvidence.resolvedJavaScriptForms.length;
+  return formEvidence;
+}
+
+function handlerEventContext(xml, handlerIndex) {
+  const before = xml.slice(0, handlerIndex);
+  const eventOpen = before.lastIndexOf("<event");
+  const eventClose = before.lastIndexOf("</event>");
+  if (eventOpen === -1 || eventOpen < eventClose) {
+    return {
+      eventName: "Unknown event",
+      target: "",
+      location: "Unknown form event",
+    };
+  }
+
+  const openEnd = xml.indexOf(">", eventOpen);
+  const openTag = openEnd === -1 ? xml.slice(eventOpen) : xml.slice(eventOpen, openEnd + 1);
+  const attrs = parseXmlAttributes(openTag);
+  const eventName = attrs.name || attrs.eventname || attrs.event || "Unknown event";
+  const target = attrs.attribute || attrs.control || attrs.entity || attrs.type || "";
+  return {
+    eventName,
+    target,
+    location: target ? `${eventName} on ${target}` : eventName,
+  };
+}
+
+function extractFormJavaScriptApplications(formXml) {
+  const xml = decodeXml(formXml);
+  const applications = [];
+  const seen = new Set();
+  const handlerRegex = /<(?:Handler|EventHandler)\b([^>]*)>/gi;
+  let match;
+  while ((match = handlerRegex.exec(xml)) !== null) {
+    const attrs = parseXmlAttributes(match[1]);
+    const functionName = attrs.functionname || attrs.function || attrs.method || "";
+    const library = attrs.libraryname || attrs.library || attrs.name || "";
+    if (!functionName && !library) continue;
+    const context = handlerEventContext(xml, match.index);
+    const key = [
+      normalizeWebResourceName(library),
+      functionName.toLowerCase(),
+      context.location.toLowerCase(),
+      attrs.parameters || "",
+    ].join("|");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    applications.push({
+      library,
+      functionName,
+      eventName: context.eventName,
+      eventTarget: context.target,
+      location: context.location,
+      enabled: attrs.enabled || "",
+      passExecutionContext: attrs.passexecutioncontext || "",
+      parameters: attrs.parameters || "",
+    });
+  }
+  return applications.sort((a, b) => `${a.location} ${a.functionName}`.localeCompare(`${b.location} ${b.functionName}`));
+}
+
+async function getSystemFormWithXmlForJavaScript(client, formId) {
+  return runDataverseGet(client, `api/data/v9.2/systemforms(${formId})?$select=formid,name,type,objecttypecode,ismanaged,formxml`);
+}
+
+async function getSystemFormsForJavaScriptByTable(client, tableLogicalName) {
+  const filter = encodeURIComponent(`objecttypecode eq '${odataString(tableLogicalName)}'`);
+  return runDataverseGet(client, `api/data/v9.2/systemforms?$filter=${filter}&$select=formid,name,type,objecttypecode,ismanaged,formxml&$top=500`);
+}
+
+async function collectSolutionJavaScriptForms(client, components, limitations) {
+  const tableMap = new Map();
+  const formMap = new Map();
+  const tableComponents = components.filter(component => Number(component.componenttype) === 1 && component.objectid);
+  const formComponents = components.filter(component => [24, 60].includes(Number(component.componenttype)) && component.objectid);
+
+  const addForm = async (rawForm, inclusion) => {
+    const formId = normalizeGuid(rawForm.formid || rawForm.formId);
+    if (!formId || formMap.has(formId)) return;
+    const applications = extractFormJavaScriptApplications(rawForm.formxml || "");
+    if (!applications.length) return;
+
+    const tableLogicalName = rawForm.objecttypecode || "unknown";
+    if (!tableMap.has(tableLogicalName.toLowerCase())) {
+      const table = await resolveFormReviewTable(client, tableLogicalName, { inSolutionAsTable: false }, limitations);
+      if (table.logicalName !== "unknown") {
+        tableMap.set(table.logicalName.toLowerCase(), table);
+      }
+    }
+
+    formMap.set(formId, {
+      formId,
+      name: rawForm.name || formId,
+      type: formTypeLabel(rawForm),
+      isManaged: Boolean(rawForm.ismanaged),
+      tableLogicalName,
+      inclusion,
+      applications,
+    });
+  };
+
+  for (const component of tableComponents) {
+    const metadataId = normalizeGuid(component.objectid);
+    const candidateName = componentCandidateTableName(component);
+    const table = await resolveFormReviewTable(client, candidateName, {
+      metadataId,
+      logicalName: candidateName,
+      displayName: component.displayname || component.displayName || candidateName,
+      inSolutionAsTable: true,
+      componentBehavior: componentIncludesSubcomponents(component)
+        ? "Includes subcomponents"
+        : `Root behavior ${component.rootcomponentbehavior}`,
+    }, limitations);
+    if (table.logicalName === "unknown") continue;
+    tableMap.set(table.logicalName.toLowerCase(), table);
+
+    if (!componentIncludesSubcomponents(component)) continue;
+    try {
+      const payload = await getSystemFormsForJavaScriptByTable(client, table.logicalName);
+      for (const form of payload.value || []) {
+        await addForm(form, `included via table subcomponents (${table.logicalName})`);
+      }
+    } catch (error) {
+      limitations.push(`Could not inspect JavaScript forms for table ${table.logicalName}: ${error.message}`);
+    }
+  }
+
+  for (const component of formComponents) {
+    const formId = normalizeGuid(component.objectid);
+    try {
+      const form = await getSystemFormWithXmlForJavaScript(client, formId);
+      await addForm(form, "explicit form component");
+    } catch (error) {
+      limitations.push(`Could not inspect JavaScript for solution form component ${formId}: ${error.message}`);
+    }
+  }
+
+  for (const form of formMap.values()) {
+    const table = tableMap.get(String(form.tableLogicalName || "").toLowerCase());
+    if (table) {
+      table.forms.push(form);
+    }
+  }
+
+  const tables = [...tableMap.values()]
+    .map(table => ({
+      ...table,
+      forms: table.forms.sort((a, b) => a.name.localeCompare(b.name)),
+    }))
+    .filter(table => table.forms.length)
+    .sort((a, b) => a.displayName.localeCompare(b.displayName));
+
+  if (!formComponents.length && !tables.length) {
+    limitations.push("No JavaScript form handlers were found in explicit form components or table subcomponents for this solution.");
+  }
+
+  return { tables, tableComponents, formComponents };
+}
+
+function decodeWebResourceContent(content) {
+  const value = String(content || "");
+  if (!value) return "";
+  try {
+    return Buffer.from(value, "base64").toString("utf8").replace(/^\uFEFF/, "");
+  } catch {
+    return value;
+  }
+}
+
+async function getWebResourceContentById(client, webResourceId) {
+  return runDataverseGet(client, `api/data/v9.2/webresourceset(${webResourceId})?$select=webresourceid,name,displayname,webresourcetype,ismanaged,content`);
+}
+
+async function getWebResourceContentByName(client, name) {
+  const cleanName = String(name || "").trim().replace(/^\$?webresource:/i, "").replace(/^\/+/, "");
+  const filter = encodeURIComponent(`name eq '${odataString(cleanName)}' or displayname eq '${odataString(cleanName)}'`);
+  const payload = await runDataverseGet(client, `api/data/v9.2/webresourceset?$filter=${filter}&$select=webresourceid,name,displayname,webresourcetype,ismanaged,content&$top=1`);
+  return (payload.value || [])[0] || null;
+}
+
+async function collectJavaScriptWebResourceContent(client, solutionWebResourceIds, referencedNames, limitations) {
+  const evidence = await collectWebResourceEvidence(client, solutionWebResourceIds, limitations, referencedNames);
+  const resources = [];
+  for (const resource of evidence.javascript || []) {
+    const id = normalizeGuid(resource.webresourceid);
+    try {
+      const detail = await getWebResourceContentById(client, id);
+      resources.push({
+        ...resource,
+        ...detail,
+        webresourceid: id,
+        contentText: decodeWebResourceContent(detail.content),
+      });
+    } catch (error) {
+      limitations.push(`Could not read JavaScript web resource content for ${resource.name || id}: ${error.message}`);
+      resources.push({
+        ...resource,
+        webresourceid: id,
+        contentText: "",
+      });
+    }
+  }
+  const lookup = javascriptResourceLookup(resources);
+  for (const referencedName of referencedNames) {
+    const normalizedName = normalizeWebResourceName(referencedName);
+    if (!normalizedName || lookup.has(normalizedName)) continue;
+    try {
+      const detail = await getWebResourceContentByName(client, referencedName);
+      if (!detail || Number(detail.webresourcetype) !== 3) continue;
+      const resource = {
+        ...detail,
+        webresourceid: normalizeGuid(detail.webresourceid),
+        contentText: decodeWebResourceContent(detail.content),
+      };
+      resources.push(resource);
+      for (const key of [resource.webresourceid, resource.name, resource.displayname].map(normalizeWebResourceName).filter(Boolean)) {
+        if (!lookup.has(key)) lookup.set(key, resource);
+      }
+    } catch (error) {
+      limitations.push(`Could not resolve referenced JavaScript web resource ${referencedName}: ${error.message}`);
+    }
+  }
+  return resources;
+}
+
+function javascriptResourceLookup(resources) {
+  const lookup = new Map();
+  for (const resource of resources) {
+    const names = [
+      resource.webresourceid,
+      resource.name,
+      resource.displayname,
+      resource.displayName,
+    ].map(normalizeWebResourceName).filter(Boolean);
+    for (const name of names) {
+      if (!lookup.has(name)) lookup.set(name, resource);
+    }
+  }
+  return lookup;
+}
+
+function resolveJavaScriptResource(library, resourceLookup) {
+  const normalized = normalizeWebResourceName(library);
+  if (resourceLookup.has(normalized)) return resourceLookup.get(normalized);
+  const trimmed = normalized.replace(/^webresources?\//, "");
+  if (resourceLookup.has(trimmed)) return resourceLookup.get(trimmed);
+  for (const [name, resource] of resourceLookup.entries()) {
+    if (name.endsWith(trimmed) || trimmed.endsWith(name)) return resource;
+  }
+  return null;
+}
+
+function isCustomJavaScriptResource(resource) {
+  const managed = typeof resource?.ismanaged === "boolean"
+    ? resource.ismanaged
+    : booleanish(resource?.ismanaged);
+  return Number(resource?.webresourcetype) === 3 && managed === false;
+}
+
+function uniqueMatches(text, regex, mapper = match => match[1]) {
+  const values = new Set();
+  for (const match of String(text || "").matchAll(regex)) {
+    const value = mapper(match);
+    if (value) values.add(value);
+  }
+  return [...values].sort((a, b) => a.localeCompare(b));
+}
+
+function escapeRegExp(value) {
+  return String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripJavaScriptComments(source) {
+  return String(source || "")
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1 ");
+}
+
+function findFunctionSnippet(source, functionName) {
+  const sourceText = String(source || "");
+  const rawName = String(functionName || "").trim();
+  if (!sourceText || !rawName) return "";
+  const lastName = rawName.split(".").filter(Boolean).pop() || rawName;
+  const patterns = [
+    new RegExp(`function\\s+${escapeRegExp(lastName)}\\s*\\(`, "i"),
+    new RegExp(`${escapeRegExp(rawName)}\\s*=\\s*function\\s*\\(`, "i"),
+    new RegExp(`${escapeRegExp(rawName)}\\s*=\\s*\\([^)]*\\)\\s*=>`, "i"),
+    new RegExp(`${escapeRegExp(lastName)}\\s*:\\s*function\\s*\\(`, "i"),
+    new RegExp(`${escapeRegExp(lastName)}\\s*\\([^)]*\\)\\s*\\{`, "i"),
+  ];
+  let index = -1;
+  for (const pattern of patterns) {
+    const match = pattern.exec(sourceText);
+    if (match) {
+      index = match.index;
+      break;
+    }
+  }
+  if (index === -1) return sourceText.slice(0, 5000);
+  return sourceText.slice(index, Math.min(sourceText.length, index + 5000));
+}
+
+function addJavaScriptFunction(functionMap, name, pattern, index = 0) {
+  const cleanName = String(name || "").trim();
+  if (!cleanName || /^(if|for|while|switch|catch|function|return)$/.test(cleanName)) return;
+  const key = cleanName.toLowerCase();
+  const existing = functionMap.get(key);
+  if (existing) {
+    existing.patterns = [...new Set([...existing.patterns, pattern])];
+    existing.index = Math.min(existing.index, index);
+    return;
+  }
+  functionMap.set(key, {
+    name: cleanName,
+    patterns: [pattern],
+    index,
+  });
+}
+
+function extractJavaScriptFunctions(source) {
+  const text = stripJavaScriptComments(source);
+  const functions = new Map();
+  const patterns = [
+    {
+      label: "function declaration",
+      regex: /(?:^|[;\s])(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g,
+    },
+    {
+      label: "function expression",
+      regex: /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?function(?:\s+[A-Za-z_$][\w$]*)?\s*\(/g,
+    },
+    {
+      label: "arrow function",
+      regex: /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/g,
+    },
+    {
+      label: "namespace function",
+      regex: /([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+)\s*=\s*(?:async\s*)?function(?:\s+[A-Za-z_$][\w$]*)?\s*\(/g,
+    },
+    {
+      label: "namespace arrow function",
+      regex: /([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/g,
+    },
+    {
+      label: "object function property",
+      regex: /([A-Za-z_$][\w$]*)\s*:\s*(?:async\s*)?function\s*\(/g,
+    },
+  ];
+
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern.regex)) {
+      addJavaScriptFunction(functions, match[1], pattern.label, match.index || 0);
+    }
+  }
+
+  return [...functions.values()].sort((a, b) => a.index - b.index || a.name.localeCompare(b.name));
+}
+
+function fallbackJavaScriptExplanation(functionName, whereApplied = "") {
+  const name = String(functionName || "").toLowerCase();
+  const location = String(whereApplied || "").toLowerCase();
+  const notes = [];
+  if (/validate|validation|verify|check/.test(name)) notes.push("validate data or check whether fields meet a rule");
+  if (/address/.test(name)) notes.push("work with address fields or address lookup behaviour");
+  if (/additionalparams|setadditionalparams|presearch|lookup/.test(name)) notes.push("add lookup filtering or extra lookup parameters");
+  if (/parentcustomer|parentaccount|parentcontact/.test(name)) notes.push("shape parent customer/account/contact lookup behaviour");
+  if (/onload|load/.test(name) || /onload/.test(location)) notes.push("initialise logic when the form loads");
+  if (/onsave|save/.test(name) || /onsave/.test(location)) notes.push("run validation or automation when the form saves");
+  if (/onchange|change/.test(name) || /onchange/.test(location)) notes.push("react when a field value changes");
+  if (/notification|notify|warning|alert/.test(name)) notes.push("show a message, notification, or warning to the user");
+  if (/enable|disable|visible|visibility|hide|show/.test(name)) notes.push("control whether fields or sections are enabled or visible");
+  if (!notes.length) {
+    return "Source content was not available; this function is registered as a form event handler.";
+  }
+  return `Source content was not available, but the function name suggests it may ${notes.join("; ")}.`;
+}
+
+function explainJavaScriptBehaviour(source, functionName, whereApplied = "") {
+  const snippet = findFunctionSnippet(source, functionName);
+  if (!snippet) {
+    return {
+      explanation: fallbackJavaScriptExplanation(functionName, whereApplied),
+      fields: [],
+      signals: [],
+    };
+  }
+
+  const fields = uniqueMatches(snippet, /\.(?:getAttribute|getControl)\(\s*["']([^"']+)["']\s*\)/gi);
+  const signals = [];
+  const validatesFields = /validate|validation|verify|check/i.test(functionName) && fields.length;
+  if (validatesFields) signals.push(`validates field values${fields.length ? ` (${compactList(fields)})` : ""}`);
+  else if (/\.getValue\s*\(/i.test(snippet)) signals.push(`reads field values${fields.length ? ` (${compactList(fields)})` : ""}`);
+  if (/\.setValue\s*\(/i.test(snippet)) signals.push(`sets field values${fields.length ? ` (${compactList(fields)})` : ""}`);
+  if (/\.setRequiredLevel\s*\(/i.test(snippet)) signals.push(`changes required-field rules${fields.length ? ` (${compactList(fields)})` : ""}`);
+  if (/\.setVisible\s*\(/i.test(snippet)) signals.push("shows or hides controls, sections, or tabs");
+  if (/\.setDisabled\s*\(/i.test(snippet)) signals.push("enables or disables controls");
+  if (/\.addOnChange\s*\(/i.test(snippet)) signals.push("registers field change handlers");
+  if (/\.fireOnChange\s*\(/i.test(snippet)) signals.push("triggers field change logic");
+  if (/setFormNotification|clearFormNotification/i.test(snippet)) signals.push("shows or clears form notifications");
+  if (/Xrm\.WebApi\.(?:retrieveRecord|retrieveMultipleRecords)/i.test(snippet)) signals.push("reads Dataverse records through the Web API");
+  if (/Xrm\.WebApi\.(?:createRecord|updateRecord|deleteRecord)/i.test(snippet)) signals.push("creates, updates, or deletes Dataverse records through the Web API");
+  if (/openAlertDialog|openConfirmDialog|openErrorDialog/i.test(snippet)) signals.push("opens user dialog messages");
+  if (/openForm|navigateTo|openUrl/i.test(snippet)) signals.push("opens another form, page, or URL");
+  if (/preventDefault\s*\(/i.test(snippet)) signals.push("can stop the current save or event from continuing");
+  if (/\.data\.entity\.save|\.data\.save/i.test(snippet)) signals.push("can save the current form");
+  if (/refreshRibbon/i.test(snippet)) signals.push("refreshes command bar or ribbon state");
+  if (/getFormContext|executionContext/i.test(snippet)) signals.push("uses the form execution context");
+  if (/getCurrentAppProperties|getGlobalContext/i.test(snippet)) signals.push("reads model-driven app or environment context");
+
+  return {
+    explanation: signals.length
+      ? `This function appears to do the following: ${signals.join("; ")}.`
+      : "This function runs client-side form logic, but no common Dataverse client API patterns were detected in the readable source.",
+    fields,
+    signals,
+  };
+}
+
+function resourceNamesForMatch(resource) {
+  return [resource?.webresourceid, resource?.name, resource?.displayname]
+    .map(normalizeWebResourceName)
+    .filter(Boolean);
+}
+
+function sameJavaScriptFunctionName(left, right) {
+  const leftName = String(left || "").trim().toLowerCase();
+  const rightName = String(right || "").trim().toLowerCase();
+  if (!leftName || !rightName) return false;
+  if (leftName === rightName) return true;
+  const leftLast = leftName.split(".").filter(Boolean).pop();
+  const rightLast = rightName.split(".").filter(Boolean).pop();
+  return Boolean(leftLast && rightLast && leftLast === rightLast);
+}
+
+function appliedRowsForFunction(resource, functionName, rows) {
+  const resourceNames = resourceNamesForMatch(resource);
+  return rows.filter(row => (
+    resourceNames.includes(normalizeWebResourceName(row.webResourceName))
+    || resourceNames.includes(normalizeWebResourceName(row.library))
+    || normalizeGuid(row.webResourceId) === normalizeGuid(resource.webresourceid)
+  ) && sameJavaScriptFunctionName(row.functionName, functionName));
+}
+
+function buildSolutionJavaScriptRows(tables, resources) {
+  const resourceLookup = javascriptResourceLookup(resources);
+  const rows = [];
+  const skippedManagedLibraries = new Set();
+  const skippedUnresolvedLibraries = new Set();
+  for (const table of tables) {
+    for (const form of table.forms) {
+      for (const application of form.applications) {
+        const resource = resolveJavaScriptResource(application.library, resourceLookup);
+        if (!resource) {
+          skippedUnresolvedLibraries.add(application.library || "Library not declared");
+          continue;
+        }
+        if (resource.ismanaged !== false) {
+          skippedManagedLibraries.add(resource.name || resource.displayname || application.library || "Managed library");
+          continue;
+        }
+        const explanation = explainJavaScriptBehaviour(resource?.contentText || "", application.functionName, application.location);
+        rows.push({
+          table: {
+            logicalName: table.logicalName,
+            displayName: table.displayName,
+            isCustomEntity: table.isCustomEntity,
+          },
+          form: {
+            formId: form.formId,
+            name: form.name,
+            type: form.type,
+            isManaged: form.isManaged,
+          },
+          eventName: application.eventName,
+          eventTarget: application.eventTarget,
+          whereApplied: application.location,
+          functionName: application.functionName || "Function name not declared",
+          library: application.library || "Library not declared",
+          webResourceName: resource?.name || resource?.displayname || "",
+          webResourceId: normalizeGuid(resource?.webresourceid),
+          explanation: explanation.explanation,
+          fields: explanation.fields,
+          parameters: application.parameters || "",
+        });
+      }
+    }
+  }
+  return {
+    rows: rows.sort((a, b) => `${a.table.displayName} ${a.form.name} ${a.functionName}`.localeCompare(`${b.table.displayName} ${b.form.name} ${b.functionName}`)),
+    skippedManagedLibraries: [...skippedManagedLibraries].sort((a, b) => a.localeCompare(b)),
+    skippedUnresolvedLibraries: [...skippedUnresolvedLibraries].sort((a, b) => a.localeCompare(b)),
+  };
+}
+
+function buildJavaScriptResourceFunctionDocs(resources, appliedRows) {
+  return resources
+    .filter(isCustomJavaScriptResource)
+    .map(resource => {
+      const functions = extractJavaScriptFunctions(resource.contentText).map(fn => {
+        const applied = appliedRowsForFunction(resource, fn.name, appliedRows);
+        const explanation = explainJavaScriptBehaviour(resource.contentText || "", fn.name, applied[0]?.whereApplied || "");
+        return {
+          name: fn.name,
+          patterns: fn.patterns,
+          applied,
+          appliedWhere: applied.map(row => `${row.table.displayName} (${row.table.logicalName}) / ${row.form.name} / ${row.whereApplied}`),
+          explanation: explanation.explanation,
+          fields: explanation.fields,
+        };
+      });
+      const appliedFunctionNames = new Set(functions.map(fn => fn.name.toLowerCase()));
+      for (const row of appliedRows.filter(row => (
+        resourceNamesForMatch(resource).includes(normalizeWebResourceName(row.webResourceName))
+        || resourceNamesForMatch(resource).includes(normalizeWebResourceName(row.library))
+        || normalizeGuid(row.webResourceId) === normalizeGuid(resource.webresourceid)
+      ))) {
+        if ([...appliedFunctionNames].some(name => sameJavaScriptFunctionName(name, row.functionName))) continue;
+        const explanation = explainJavaScriptBehaviour(resource.contentText || "", row.functionName, row.whereApplied);
+        appliedFunctionNames.add(String(row.functionName || "").toLowerCase());
+        functions.push({
+          name: row.functionName,
+          patterns: ["form handler registration"],
+          applied: [row],
+          appliedWhere: [`${row.table.displayName} (${row.table.logicalName}) / ${row.form.name} / ${row.whereApplied}`],
+          explanation: explanation.explanation,
+          fields: explanation.fields,
+        });
+      }
+      functions.sort((a, b) => a.name.localeCompare(b.name));
+      return {
+        webResourceId: normalizeGuid(resource.webresourceid),
+        name: resource.name || resource.displayname || normalizeGuid(resource.webresourceid),
+        displayName: resource.displayname || resource.name || "",
+        isManaged: typeof resource.ismanaged === "boolean" ? resource.ismanaged : Boolean(booleanish(resource.ismanaged)),
+        functionCount: functions.length,
+        functions,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function buildSolutionJavaScriptDocumentationReport({ client, solutionInfo, generatedAt, rows, resources, resourceDocs, totals, limitations }) {
+  const lines = [];
+  lines.push(`# ${solutionInfo.friendlyName} Custom JavaScript Documentation`);
+  lines.push("");
+  lines.push(`Environment/client: ${client}`);
+  lines.push(`Solution friendly name: ${solutionInfo.friendlyName}`);
+  lines.push(`Solution unique name: ${solutionInfo.uniqueName}`);
+  lines.push(`Generated on: ${generatedAt.toISOString()}`);
+  lines.push("");
+  lines.push("## Summary");
+  lines.push("");
+  lines.push("| Measure | Count |");
+  lines.push("| --- | ---: |");
+  lines.push(`| Tables with custom JavaScript | ${totals.tablesWithJavaScript} |`);
+  lines.push(`| Forms with custom JavaScript | ${totals.formsWithJavaScript} |`);
+  lines.push(`| Custom JavaScript handler registrations | ${totals.handlers} |`);
+  lines.push(`| Custom JavaScript web resources documented | ${totals.customResources} |`);
+  lines.push(`| Functions found in custom JavaScript web resources | ${totals.functionsDocumented} |`);
+  lines.push(`| Managed/OOTB JavaScript libraries skipped | ${totals.managedLibrariesSkipped} |`);
+  lines.push(`| Unresolved JavaScript libraries skipped | ${totals.unresolvedLibrariesSkipped} |`);
+  lines.push("");
+  lines.push("## Custom JavaScript Web Resources");
+  lines.push("");
+  lines.push("| Web Resource | Functions Found | Applied on Forms |");
+  lines.push("| --- | ---: | --- |");
+  for (const resource of resourceDocs) {
+    const applied = resource.functions.flatMap(fn => fn.appliedWhere || []);
+    const appliedLabel = applied.length ? compactList([...new Set(applied)]) : "Not applied by form handler registration";
+    lines.push(`| ${markdownCell(resource.name)} | ${resource.functionCount} | ${markdownCell(appliedLabel)} |`);
+  }
+  if (!resourceDocs.length) {
+    lines.push("| No custom JavaScript web resources found in this solution | 0 |  |");
+  }
+  lines.push("");
+  lines.push("## Functions in Custom JavaScript");
+  lines.push("");
+  lines.push("| Web Resource | Function | Applied Where | High-Level Assessment | Fields Mentioned |");
+  lines.push("| --- | --- | --- | --- | --- |");
+  for (const resource of resourceDocs) {
+    if (!resource.functions.length) {
+      lines.push(`| ${markdownCell(resource.name)} | No named functions detected | Not applied by form handler registration | No named JavaScript functions were detected in the readable source. | None |`);
+      continue;
+    }
+    for (const fn of resource.functions) {
+      const appliedLabel = (fn.appliedWhere || []).length ? compactList(fn.appliedWhere || []) : "Not applied by form handler registration";
+      lines.push(`| ${markdownCell(resource.name)} | \`${markdownCell(fn.name)}\` | ${markdownCell(appliedLabel)} | ${markdownCell(fn.explanation)} | ${markdownCell(compactList(fn.fields || []))} |`);
+    }
+  }
+  if (!resourceDocs.length) {
+    lines.push("| No custom JavaScript web resources found in this solution |  |  |  |  |");
+  }
+  lines.push("");
+  lines.push("## Custom JavaScript Applied to Tables");
+  lines.push("");
+  lines.push("| Table | Form | Where Applied | Function Name | Script Web Resource | Simplified Explanation | Fields Mentioned |");
+  lines.push("| --- | --- | --- | --- | --- | --- | --- |");
+  for (const row of rows) {
+    lines.push(`| ${markdownCell(row.table.displayName)} (\`${markdownCell(row.table.logicalName)}\`) | ${markdownCell(row.form.name)} (${markdownCell(row.form.type)}) | ${markdownCell(row.whereApplied)} | \`${markdownCell(row.functionName)}\` | ${markdownCell(row.webResourceName || row.library)} | ${markdownCell(row.explanation)} | ${markdownCell(compactList(row.fields || []))} |`);
+  }
+  if (!rows.length) {
+    lines.push("| No custom JavaScript form handlers found in this solution |  |  |  |  |  |  |");
+  }
+  lines.push("");
+  lines.push("## Script Web Resources");
+  lines.push("");
+  lines.push("| Web Resource | Managed | Functions Referenced |");
+  lines.push("| --- | --- | --- |");
+  for (const resource of resourceDocs) {
+    const functions = resource.functions.map(fn => fn.name);
+    lines.push(`| ${markdownCell(resource.name)} | ${resource.isManaged ? "Yes" : "No"} | ${markdownCell(compactList([...new Set(functions)]))} |`);
+  }
+  if (!resourceDocs.length) {
+    lines.push("| No custom JavaScript web resource content was resolved |  |  |");
+  }
+  lines.push("");
+  lines.push("## Source");
+  lines.push("");
+  lines.push("- Data source: Dataverse solution components, system forms, form XML, and JavaScript web resources");
+  lines.push("- Custom JavaScript rule: documented libraries must resolve to JavaScript web resources where `ismanaged === false`.");
+  lines.push("- Function discovery rule: named function declarations, function expressions, arrow functions, namespace assignments, and object function properties in custom JavaScript web resources.");
+  lines.push("- Where-applied rule: form XML event handler registrations on forms included directly in the solution, or forms under solution table components that include subcomponents");
+  lines.push("- Simplified explanations are generated from detected Dataverse client API patterns in readable JavaScript source.");
+  lines.push("- Raw secrets included: No");
+  if (limitations.length) {
+    lines.push("");
+    lines.push("## Limitations");
+    lines.push("");
+    for (const limitation of limitations) {
+      lines.push(`- ${limitation}`);
+    }
+  }
+  lines.push("");
+  return `${lines.join("\n")}\n`;
+}
+
+async function documentSolutionJavaScript(body) {
+  const client = body.client || "";
+  const solution = body.solution || "";
+  assertClientName(client);
+  if (!solution) {
+    const error = new Error("Solution is required.");
+    error.status = 400;
+    throw error;
+  }
+
+  const generatedAt = new Date();
+  const limitations = [];
+  const [solutions, componentsPayload] = await Promise.all([
+    listSolutionsForClient(client),
+    runPowerPlatform(client, ["--json", "--no-cache", "solution", "components", solution]).then(parseJsonCommand),
+  ]);
+  const solutionInfo = solutions.find(item => item.uniqueName === solution) || {
+    uniqueName: solution,
+    friendlyName: solution,
+    solutionId: "",
+    isManaged: false,
+  };
+  const components = componentsPayload.value || [];
+  const solutionWebResourceIds = componentIdsByType(components, 61);
+  const { tables, tableComponents, formComponents } = await collectSolutionJavaScriptForms(client, components, limitations);
+  const referencedLibraries = [];
+  for (const table of tables) {
+    for (const form of table.forms) {
+      for (const application of form.applications) {
+        if (application.library) referencedLibraries.push(application.library);
+      }
+    }
+  }
+  const resources = await collectJavaScriptWebResourceContent(client, solutionWebResourceIds, referencedLibraries, limitations);
+  const {
+    rows,
+    skippedManagedLibraries,
+    skippedUnresolvedLibraries,
+  } = buildSolutionJavaScriptRows(tables, resources);
+  const resourceDocs = buildJavaScriptResourceFunctionDocs(resources, rows);
+  const resourceFunctions = resourceDocs.flatMap(resource => resource.functions.map(fn => ({
+    webResourceId: resource.webResourceId,
+    webResourceName: resource.name,
+    functionName: fn.name,
+    appliedWhere: fn.appliedWhere,
+    explanation: fn.explanation,
+    fields: fn.fields,
+  })));
+  const totals = {
+    tableComponents: tableComponents.length,
+    formComponents: formComponents.length,
+    tablesWithJavaScript: new Set(rows.map(row => row.table.logicalName)).size,
+    formsWithJavaScript: new Set(rows.map(row => row.form.formId)).size,
+    handlers: rows.length,
+    customResources: resourceDocs.length,
+    functionsDocumented: resourceFunctions.length,
+    managedLibrariesSkipped: skippedManagedLibraries.length,
+    unresolvedLibrariesSkipped: skippedUnresolvedLibraries.length,
+  };
+  if (skippedManagedLibraries.length) {
+    limitations.push(`${skippedManagedLibraries.length} managed/OOTB JavaScript librar${skippedManagedLibraries.length === 1 ? "y was" : "ies were"} skipped: ${compactList(skippedManagedLibraries)}.`);
+  }
+  if (skippedUnresolvedLibraries.length) {
+    limitations.push(`${skippedUnresolvedLibraries.length} JavaScript librar${skippedUnresolvedLibraries.length === 1 ? "y was" : "ies were"} skipped because the web resource could not be resolved as custom: ${compactList(skippedUnresolvedLibraries)}.`);
+  }
+
+  const solutionSlug = slugify(solution);
+  const reportDir = path.join(getClientPath(client), "markdown", solutionSlug);
+  await fsp.mkdir(reportDir, { recursive: true });
+  const reportPath = path.join(reportDir, "javascript-documentation.md");
+  await fsp.writeFile(reportPath, buildSolutionJavaScriptDocumentationReport({
+    client,
+    solutionInfo,
+    generatedAt,
+    rows,
+    resources,
+    resourceDocs,
+    totals,
+    limitations,
+  }), "utf8");
+
+  return {
+    skillId: "solution-javascript-documentation",
+    skillName: "Document Custom JavaScript",
+    client,
+    solution,
+    reportPath,
+    outputPath: reportPath,
+    files: [reportPath],
+    outputs: buildOutputList([{ path: reportPath, type: "Markdown Report" }]),
+    rows,
+    resourceDocs,
+    resourceFunctions,
+    totals,
+    skippedManagedLibraries,
+    skippedUnresolvedLibraries,
+    limitations,
+    message: `Documented ${totals.functionsDocumented} function(s) from ${totals.customResources} custom JavaScript web resource(s), including ${rows.length} registered form handler(s).`,
+  };
 }
 
 async function collectCustomApiEvidence(client, solutionComponentIds, limitations) {
@@ -2732,9 +5392,9 @@ function assessCustomisationAreas(metrics) {
       score: uiAssessment.score,
       threshold: thresholdLabel(uiAssessment),
       evidence: [
-        `${metrics.forms} forms, ${metrics.views} views, ${metrics.dashboards} charts/dashboards in app/solution evidence`,
-        `${metrics.ribbonCommands} ribbon command component(s)`,
-        `${metrics.javascriptForms} form(s) with JavaScript evidence`,
+        `${metrics.forms} selected custom form(s), ${metrics.views} selected view component(s), ${metrics.dashboards} selected chart/dashboard component(s)`,
+        `${metrics.sitemaps} selected site map component(s), ${metrics.ribbonCommands} selected ribbon command component(s)`,
+        `${metrics.javascriptForms} form(s) with resolved JavaScript web resource evidence; ${metrics.formsWithAnyJavaScript || 0} form(s) with any JavaScript handlers/libraries`,
         `${metrics.formPcfControls + metrics.solutionCustomControls} PCF/custom control evidence item(s)`,
       ],
       interpretation: thresholdInterpretation("UI", uiAssessment, "No counted UI customisation evidence was found."),
@@ -2745,9 +5405,9 @@ function assessCustomisationAreas(metrics) {
       score: dataAssessment.score,
       threshold: thresholdLabel(dataAssessment),
       evidence: [
-        `${metrics.appTables} app table(s), ${metrics.customTables} custom table(s)`,
-        `${metrics.customColumns} custom column(s) across app tables`,
-        `${metrics.customRelationships} custom relationship(s) across app tables`,
+        `${metrics.appTables} table(s) inspected, ${metrics.customTables} selected custom table component(s)`,
+        `${metrics.customColumns} selected custom column component(s); ${metrics.generatedColumnsExcluded || 0} generated Dataverse column component(s) excluded`,
+        `${metrics.customRelationships} selected custom relationship component(s)`,
       ],
       interpretation: thresholdInterpretation("Data model", dataAssessment, "No counted custom data model evidence was found."),
     },
@@ -2783,7 +5443,7 @@ function assessCustomisationAreas(metrics) {
       threshold: thresholdLabel(codeAssessment),
       evidence: [
         `${metrics.javascriptWebResources} JavaScript web resource component(s)`,
-        `${metrics.javascriptForms} form(s) with JavaScript evidence`,
+        `${metrics.javascriptForms} form(s) with resolved JavaScript web resource evidence; ${metrics.formsWithAnyJavaScript || 0} form(s) with any JavaScript handlers/libraries`,
         `${metrics.pluginSteps} plugin step(s), ${metrics.pluginStepImages} plugin step image(s), ${metrics.customApis} Custom API record(s)`,
         `${metrics.formPcfControls + metrics.solutionCustomControls} PCF/custom control evidence item(s)`,
       ],
@@ -2800,6 +5460,91 @@ function pluginStepSolutionRows(solutionComponents, pluginStepEvidence = {}) {
       component,
       step: detailMap.get(normalizeGuid(component.objectid)),
     }));
+}
+
+function formJavaScriptRows(formEvidence = {}) {
+  return formEvidence.javascriptForms || [];
+}
+
+function selectedCustomUiEvidence(solutionComponents, formEvidence = {}) {
+  const selectedFormIds = combineSets(
+    componentIdsByType(solutionComponents, 24),
+    componentIdsByType(solutionComponents, 60)
+  );
+  const selectedCustomForms = (formEvidence.forms || []).filter(form => (
+    form.formId &&
+    selectedFormIds.has(normalizeGuid(form.formId)) &&
+    form.isManaged === false
+  ));
+
+  return {
+    forms: selectedCustomForms.length,
+    selectedCustomForms,
+    views: componentCount(solutionComponents, 26),
+    dashboards: componentCount(solutionComponents, 59),
+    sitemaps: componentCount(solutionComponents, 62),
+    ribbonCommands: componentCount(solutionComponents, 48),
+    conditionalForms: selectedCustomForms.filter(form => form.hasConditionalVisibility).length,
+    formPcfControls: selectedCustomForms.filter(form => form.hasPcfOrCustomControl).length,
+  };
+}
+
+function selectedCustomDataModelEvidence(solutionComponents, appEntities) {
+  const selectedTableIds = componentIdsByType(solutionComponents, 1);
+  const selectedColumnIds = componentIdsByType(solutionComponents, 2);
+  const selectedRelationshipIds = combineSets(
+    componentIdsByType(solutionComponents, 3),
+    componentIdsByType(solutionComponents, 10)
+  );
+
+  const customTables = appEntities.filter(entity => (
+    entity.isCustomEntity &&
+    entity.metadataId &&
+    selectedTableIds.has(normalizeGuid(entity.metadataId))
+  ));
+  const columnsByEntity = new Map();
+  const relationshipsByEntity = new Map();
+  const customColumns = [];
+  const generatedColumns = [];
+  const customRelationships = [];
+  const seenColumns = new Set();
+  const seenRelationships = new Set();
+
+  for (const entity of appEntities) {
+    const entityColumns = [];
+    for (const column of entity.customColumns || []) {
+      const columnId = normalizeGuid(column.metadataId);
+      if (!columnId || !selectedColumnIds.has(columnId) || seenColumns.has(columnId)) continue;
+      seenColumns.add(columnId);
+      if (isDataverseGeneratedColumn(column, entity.logicalName)) {
+        generatedColumns.push({ ...column, entityLogicalName: entity.logicalName });
+        continue;
+      }
+      entityColumns.push(column);
+      customColumns.push({ ...column, entityLogicalName: entity.logicalName });
+    }
+    columnsByEntity.set(entity.logicalName, entityColumns);
+
+    const entityRelationships = [];
+    for (const relationship of entity.relationships || []) {
+      const relationshipId = normalizeGuid(relationship.metadataId);
+      if (!relationshipId || !selectedRelationshipIds.has(relationshipId) || seenRelationships.has(relationshipId)) continue;
+      seenRelationships.add(relationshipId);
+      if (!relationship.isCustomRelationship) continue;
+      entityRelationships.push(relationship);
+      customRelationships.push({ ...relationship, entityLogicalName: entity.logicalName });
+    }
+    relationshipsByEntity.set(entity.logicalName, entityRelationships);
+  }
+
+  return {
+    customTables,
+    customColumns,
+    customRelationships,
+    generatedColumns,
+    columnsByEntity,
+    relationshipsByEntity,
+  };
 }
 
 function groupComponentsByType(components) {
@@ -2849,6 +5594,7 @@ async function assessLocalSolutionCustomisation(body) {
   };
   const appEntities = localPackage.tables;
   const pluginStepEvidence = localPluginStepEvidence(localPackage);
+  const formEvidence = { forms: [], javascriptForms: [], javascriptLibraries: [] };
   const workflowComponentCount = componentCount(solutionComponents, 29);
   const workflowCategoryCount = category => localPackage.flows.filter(flow => Number(flow.definition.category) === category).length;
   const javascriptWebResources = localPackage.webResources.filter(resource => Number(resource.webresourcetype) === 3);
@@ -2863,6 +5609,7 @@ async function assessLocalSolutionCustomisation(body) {
     sitemaps: componentCount(solutionComponents, 62),
     ribbonCommands: componentCount(solutionComponents, 48),
     conditionalForms: 0,
+    formsWithAnyJavaScript: 0,
     javascriptForms: 0,
     formPcfControls: 0,
     customTables: appEntities.filter(entity => entity.isCustomEntity).length,
@@ -2912,6 +5659,7 @@ async function assessLocalSolutionCustomisation(body) {
     appEntities,
     solutionComponents,
     pluginStepEvidence,
+    formEvidence,
     metrics,
     areas,
     overallLevel,
@@ -2955,7 +5703,7 @@ async function assessLocalSolutionCustomisation(body) {
   };
 }
 
-function buildDynamicsAppCustomisationReport({ client, app, solutionNames, generatedAt, appComponents, appEntities, solutionComponents, pluginStepEvidence, metrics, areas, overallLevel, limitations }) {
+function buildDynamicsAppCustomisationReport({ client, app, solutionNames, generatedAt, appComponents, appEntities, solutionComponents, pluginStepEvidence, formEvidence = {}, metrics, areas, overallLevel, limitations }) {
   const lines = [];
   lines.push(`# ${app.name || app.appmoduleid} Customisation Breakdown`);
   lines.push("");
@@ -2971,7 +5719,7 @@ function buildDynamicsAppCustomisationReport({ client, app, solutionNames, gener
   lines.push("");
   lines.push(`Overall level: **${overallLevel}**`);
   lines.push("");
-  lines.push("This assessment uses app component metadata, app table metadata, and selected solution component evidence. Solution evidence can still include components that are not exclusively bound to the selected app; see limitations.");
+  lines.push("This assessment uses app component metadata, app table metadata, and selected solution component evidence. UI and Data Model scoring count selected custom components only; inspected Microsoft out-of-the-box forms, tables, and generated Dataverse table columns are retained as context but excluded from those scores.");
   lines.push("");
   lines.push("Scoring uses the total counted evidence score for each area.");
   lines.push("");
@@ -3001,10 +5749,10 @@ function buildDynamicsAppCustomisationReport({ client, app, solutionNames, gener
   lines.push("");
   lines.push("## App Tables");
   lines.push("");
-  lines.push("| Table | Type | Custom Columns | Custom Relationships |");
+  lines.push("| Table | Type | Selected Custom Columns | Selected Custom Relationships |");
   lines.push("| --- | --- | ---: | ---: |");
   for (const entity of appEntities) {
-    lines.push(`| ${markdownCell(entity.displayName)} (\`${markdownCell(entity.logicalName)}\`) | ${entity.isCustomEntity ? "Custom" : "Standard"} | ${entity.customColumns.length} | ${entity.customRelationships.length} |`);
+    lines.push(`| ${markdownCell(entity.displayName)} (\`${markdownCell(entity.logicalName)}\`) | ${entity.isCustomEntity ? "Custom" : "Standard"} | ${(entity.selectedCustomColumns || []).length} | ${(entity.selectedCustomRelationships || []).length} |`);
   }
   if (!appEntities.length) lines.push("| No app table components resolved |  | 0 | 0 |");
   lines.push("");
@@ -3012,9 +5760,10 @@ function buildDynamicsAppCustomisationReport({ client, app, solutionNames, gener
   lines.push("");
   lines.push(`- App components inspected: ${metrics.appComponents}`);
   lines.push(`- Selected solution components sampled: ${solutionComponents.length}`);
-  lines.push(`- Custom tables: ${metrics.customTables}`);
-  lines.push(`- Custom columns across app tables: ${metrics.customColumns}`);
-  lines.push(`- Custom relationships across app tables: ${metrics.customRelationships}`);
+  lines.push(`- Selected custom table components: ${metrics.customTables}`);
+  lines.push(`- Selected custom column components: ${metrics.customColumns}`);
+  lines.push(`- Generated Dataverse table columns excluded from column score: ${metrics.generatedColumnsExcluded || 0}`);
+  lines.push(`- Selected custom relationship components: ${metrics.customRelationships}`);
   lines.push(`- Business rules: ${metrics.businessRules}`);
   lines.push(`- Cloud flows: ${metrics.cloudFlows}`);
   lines.push(`- Plugin steps in selected solution(s): ${metrics.pluginSteps}`);
@@ -3024,8 +5773,22 @@ function buildDynamicsAppCustomisationReport({ client, app, solutionNames, gener
   lines.push(`- Plugin types in selected solution(s): ${metrics.pluginTypes}`);
   lines.push(`- Service endpoints in selected solution(s): ${metrics.serviceEndpoints}`);
   lines.push(`- Custom connectors in selected solution(s): ${metrics.customConnectors}`);
-  lines.push(`- JavaScript web resources in selected solution(s): ${metrics.javascriptWebResources}`);
+  lines.push(`- JavaScript web resources in selected solution(s) or referenced forms: ${metrics.javascriptWebResources}`);
+  lines.push(`- Forms with resolved JavaScript web resource evidence: ${metrics.javascriptForms}`);
+  lines.push(`- Forms with any JavaScript handlers/libraries: ${metrics.formsWithAnyJavaScript || 0}`);
   lines.push(`- Custom APIs in selected solution(s): ${metrics.customApis}`);
+  lines.push("");
+  lines.push("## Form JavaScript Evidence");
+  lines.push("");
+  lines.push("| Table | Form | Type | Resolved JavaScript Web Resources | All JavaScript Libraries | Event Handlers | Form ID |");
+  lines.push("| --- | --- | --- | --- | --- | --- | --- |");
+  const jsFormRows = formJavaScriptRows(formEvidence);
+  for (const form of jsFormRows) {
+    lines.push(`| ${markdownCell(form.entityName || "unknown")} | ${markdownCell(form.name || "Unnamed form")} | ${markdownCell(form.type || "unknown")} | ${markdownCell(compactList(form.resolvedJavascriptLibraries || []))} | ${markdownCell(compactList(form.javascriptLibraries || []))} | ${markdownCell(compactList(form.javascriptHandlers || []))} | \`${markdownCell(form.formId || "unknown")}\` |`);
+  }
+  if (!jsFormRows.length) {
+    lines.push("| No form JavaScript evidence found |  |  |  |  |  |  |");
+  }
   lines.push("");
   lines.push("## Plugin Step Evidence");
   lines.push("");
@@ -3058,7 +5821,7 @@ function buildDynamicsAppCustomisationReport({ client, app, solutionNames, gener
   return `${lines.join("\n")}\n`;
 }
 
-function buildDynamicsAppCustomisationDoc({ client, app, solutionNames, generatedAt, appComponents, appEntities, solutionComponents, pluginStepEvidence, metrics, areas, overallLevel, limitations }) {
+function buildDynamicsAppCustomisationDoc({ client, app, solutionNames, generatedAt, appComponents, appEntities, solutionComponents, pluginStepEvidence, formEvidence = {}, metrics, areas, overallLevel, limitations }) {
   const areaRows = areas.map(area => `<tr>
     <td>${escapeHtml(area.area)}</td>
     <td class="number">${escapeHtml(area.score)}</td>
@@ -3080,9 +5843,18 @@ function buildDynamicsAppCustomisationDoc({ client, app, solutionNames, generate
   const entityRows = appEntities.map(entity => `<tr>
     <td>${escapeHtml(entity.displayName)} (<code>${escapeHtml(entity.logicalName)}</code>)</td>
     <td>${entity.isCustomEntity ? "Custom" : "Standard"}</td>
-    <td class="number">${entity.customColumns.length}</td>
-    <td class="number">${entity.customRelationships.length}</td>
+    <td class="number">${(entity.selectedCustomColumns || []).length}</td>
+    <td class="number">${(entity.selectedCustomRelationships || []).length}</td>
   </tr>`).join("") || "<tr><td>No app table components resolved</td><td></td><td class=\"number\">0</td><td class=\"number\">0</td></tr>";
+  const formJavaScriptTableRows = formJavaScriptRows(formEvidence).map(form => `<tr>
+    <td>${escapeHtml(form.entityName || "unknown")}</td>
+    <td>${escapeHtml(form.name || "Unnamed form")}</td>
+    <td>${escapeHtml(form.type || "unknown")}</td>
+    <td>${escapeHtml(compactList(form.resolvedJavascriptLibraries || []))}</td>
+    <td>${escapeHtml(compactList(form.javascriptLibraries || []))}</td>
+    <td>${escapeHtml(compactList(form.javascriptHandlers || []))}</td>
+    <td><code>${escapeHtml(form.formId || "unknown")}</code></td>
+  </tr>`).join("") || "<tr><td colspan=\"7\">No form JavaScript evidence found</td></tr>";
   const pluginStepRows = pluginStepSolutionRows(solutionComponents, pluginStepEvidence).map(({ component, step }) => `<tr>
     <td>${escapeHtml(step?.displayName || "Plugin step detail not resolved")}</td>
     <td>${escapeHtml(step?.pluginTypeName || "unknown")}</td>
@@ -3129,7 +5901,7 @@ function buildDynamicsAppCustomisationDoc({ client, app, solutionNames, generate
     Generated on: ${escapeHtml(generatedAt.toISOString())}</p>
     <h2>Overall Assessment</h2>
     <p><strong>${escapeHtml(overallLevel)}</strong></p>
-    <p>This assessment uses app component metadata, app table metadata, and selected solution component evidence. Solution evidence can still include components that are not exclusively bound to the selected app.</p>
+    <p>This assessment uses app component metadata, app table metadata, and selected solution component evidence. UI and Data Model scoring count selected custom components only; inspected Microsoft out-of-the-box forms, tables, and generated Dataverse table columns are retained as context but excluded from those scores.</p>
     <p>Scoring uses the total counted evidence score for each area.</p>
     <table>
       <thead><tr><th>Area</th><th>Low / standard</th><th>Medium / low-code</th><th>High / custom</th></tr></thead>
@@ -3143,14 +5915,15 @@ function buildDynamicsAppCustomisationDoc({ client, app, solutionNames, generate
     <h2>App Component Summary</h2>
     <table><thead><tr><th>Component Type</th><th>Count</th></tr></thead><tbody>${componentRows}</tbody></table>
     <h2>App Tables</h2>
-    <table><thead><tr><th>Table</th><th>Type</th><th>Custom Columns</th><th>Custom Relationships</th></tr></thead><tbody>${entityRows}</tbody></table>
+    <table><thead><tr><th>Table</th><th>Type</th><th>Selected Custom Columns</th><th>Selected Custom Relationships</th></tr></thead><tbody>${entityRows}</tbody></table>
     <h2>Key Evidence</h2>
     <ul>
       <li>App components inspected: ${metrics.appComponents}</li>
       <li>Selected solution components sampled: ${solutionComponents.length}</li>
-      <li>Custom tables: ${metrics.customTables}</li>
-      <li>Custom columns across app tables: ${metrics.customColumns}</li>
-      <li>Custom relationships across app tables: ${metrics.customRelationships}</li>
+      <li>Selected custom table components: ${metrics.customTables}</li>
+      <li>Selected custom column components: ${metrics.customColumns}</li>
+      <li>Generated Dataverse table columns excluded from column score: ${metrics.generatedColumnsExcluded || 0}</li>
+      <li>Selected custom relationship components: ${metrics.customRelationships}</li>
       <li>Business rules: ${metrics.businessRules}</li>
       <li>Cloud flows: ${metrics.cloudFlows}</li>
       <li>Plugin steps in selected solution(s): ${metrics.pluginSteps}</li>
@@ -3160,9 +5933,16 @@ function buildDynamicsAppCustomisationDoc({ client, app, solutionNames, generate
       <li>Plugin types in selected solution(s): ${metrics.pluginTypes}</li>
       <li>Service endpoints in selected solution(s): ${metrics.serviceEndpoints}</li>
       <li>Custom connectors in selected solution(s): ${metrics.customConnectors}</li>
-      <li>JavaScript web resources in selected solution(s): ${metrics.javascriptWebResources}</li>
+      <li>JavaScript web resources in selected solution(s) or referenced forms: ${metrics.javascriptWebResources}</li>
+      <li>Forms with resolved JavaScript web resource evidence: ${metrics.javascriptForms}</li>
+      <li>Forms with any JavaScript handlers/libraries: ${metrics.formsWithAnyJavaScript || 0}</li>
       <li>Custom APIs in selected solution(s): ${metrics.customApis}</li>
     </ul>
+    <h2>Form JavaScript Evidence</h2>
+    <table>
+      <thead><tr><th>Table</th><th>Form</th><th>Type</th><th>Resolved JavaScript Web Resources</th><th>All JavaScript Libraries</th><th>Event Handlers</th><th>Form ID</th></tr></thead>
+      <tbody>${formJavaScriptTableRows}</tbody>
+    </table>
     <h2>Plugin Step Evidence</h2>
     <table>
       <thead><tr><th>Plugin Step</th><th>Plugin Type</th><th>Primary Table</th><th>Stage</th><th>Mode</th><th>Status</th><th>Solution(s)</th><th>Step ID</th></tr></thead>
@@ -3206,44 +5986,66 @@ async function assessDynamicsAppCustomisation(body) {
 
   const appComponentItems = appComponents.components || [];
   const appEntityComponents = appComponentItems.filter(component => Number(component.componenttype) === 1 && component.objectid);
+  const solutionEntityComponents = solutionComponents.filter(component => Number(component.componenttype) === 1 && component.objectid);
+  const entityComponentsForInspection = appEntityComponents.length ? appEntityComponents : solutionEntityComponents;
+  if (!appEntityComponents.length && solutionEntityComponents.length) {
+    limitations.push("The app component API returned no table components, so selected solution table components were used to inspect table and form evidence.");
+  }
   const appEntities = [];
-  for (const component of appEntityComponents) {
+  for (const component of entityComponentsForInspection) {
     const entity = await getEntityMetadataForApp(client, component, limitations);
     if (entity) appEntities.push(entity);
   }
   const appEntityNames = appEntities.map(entity => entity.logicalName);
   const solutionWorkflowIds = componentIdsByType(solutionComponents, 29);
   const solutionWebResourceIds = componentIdsByType(solutionComponents, 61);
+  const solutionFormIds = combineSets(
+    componentIdsByType(solutionComponents, 24),
+    componentIdsByType(solutionComponents, 60)
+  );
   const solutionPluginStepIds = componentIdsByType(solutionComponents, 92);
   const solutionComponentIds = componentObjectIds(solutionComponents);
 
-  const [formEvidence, workflowEvidence, pluginStepEvidence, webResourceEvidence, customApiEvidence] = await Promise.all([
-    collectFormEvidence(client, appEntityNames, limitations),
+  const [formEvidence, workflowEvidence, pluginStepEvidence, customApiEvidence] = await Promise.all([
+    collectFormEvidence(client, appEntityNames, limitations, solutionFormIds),
     collectWorkflowEvidence(client, appEntityNames, solutionWorkflowIds, limitations),
     collectPluginStepEvidence(client, appEntityNames, solutionPluginStepIds, limitations),
-    collectWebResourceEvidence(client, solutionWebResourceIds, limitations),
     collectCustomApiEvidence(client, solutionComponentIds, limitations),
   ]);
+  const webResourceEvidence = await collectWebResourceEvidence(
+    client,
+    solutionWebResourceIds,
+    limitations,
+    formEvidence.javascriptLibraries
+  );
+  enrichFormJavaScriptMatches(formEvidence, webResourceEvidence);
 
-  const appComponentCount = type => appComponentItems.filter(component => Number(component.componenttype) === type).length;
   const solutionPluginStepsOnAppTables = pluginStepEvidence.solutionSteps.filter(step => {
     const primaryObject = step.primaryObject;
     return primaryObject && appEntityNames.some(name => name.toLowerCase() === String(primaryObject).toLowerCase());
   });
+  const uiEvidence = selectedCustomUiEvidence(solutionComponents, formEvidence);
+  const dataModelEvidence = selectedCustomDataModelEvidence(solutionComponents, appEntities);
+  for (const entity of appEntities) {
+    entity.selectedCustomColumns = dataModelEvidence.columnsByEntity.get(entity.logicalName) || [];
+    entity.selectedCustomRelationships = dataModelEvidence.relationshipsByEntity.get(entity.logicalName) || [];
+  }
   const metrics = {
     appComponents: appComponentItems.length,
     appTables: appEntities.length,
-    forms: appComponentCount(24) + appComponentCount(60) || formEvidence.total,
-    views: appComponentCount(26),
-    dashboards: appComponentCount(59),
-    sitemaps: appComponentCount(62) + (sitemap.hasSitemap ? 1 : 0),
-    ribbonCommands: appComponentCount(48),
-    conditionalForms: formEvidence.withConditionalVisibility,
-    javascriptForms: formEvidence.withJavaScript,
-    formPcfControls: formEvidence.withPcfOrCustomControl,
-    customTables: appEntities.filter(entity => entity.isCustomEntity).length,
-    customColumns: appEntities.reduce((sum, entity) => sum + entity.customColumns.length, 0),
-    customRelationships: appEntities.reduce((sum, entity) => sum + entity.customRelationships.length, 0),
+    forms: uiEvidence.forms,
+    views: uiEvidence.views,
+    dashboards: uiEvidence.dashboards,
+    sitemaps: uiEvidence.sitemaps,
+    ribbonCommands: uiEvidence.ribbonCommands,
+    conditionalForms: uiEvidence.conditionalForms,
+    formsWithAnyJavaScript: formEvidence.withJavaScript,
+    javascriptForms: formEvidence.withResolvedJavaScript,
+    formPcfControls: uiEvidence.formPcfControls,
+    customTables: dataModelEvidence.customTables.length,
+    customColumns: dataModelEvidence.customColumns.length,
+    customRelationships: dataModelEvidence.customRelationships.length,
+    generatedColumnsExcluded: dataModelEvidence.generatedColumns.length,
     businessRules: workflowEvidence.businessRules.length,
     businessProcessFlows: workflowEvidence.businessProcessFlows.length,
     cloudFlows: workflowEvidence.cloudFlows.length,
@@ -3281,6 +6083,7 @@ async function assessDynamicsAppCustomisation(body) {
     appEntities,
     solutionComponents,
     pluginStepEvidence,
+    formEvidence,
     metrics,
     areas,
     overallLevel,
@@ -3307,6 +6110,29 @@ async function assessDynamicsAppCustomisation(body) {
     areas,
     overallLevel,
     metrics,
+    formsWithJavaScript: formEvidence.javascriptForms.map(form => ({
+      formId: form.formId,
+      table: form.entityName,
+      name: form.name,
+      type: form.type,
+      resolvedLibraries: form.resolvedJavascriptLibraries || [],
+      libraries: form.javascriptLibraries,
+      handlers: form.javascriptHandlers,
+    })),
+    formsWithResolvedJavaScript: (formEvidence.resolvedJavaScriptForms || []).map(form => ({
+      formId: form.formId,
+      table: form.entityName,
+      name: form.name,
+      type: form.type,
+      resolvedLibraries: form.resolvedJavascriptLibraries || [],
+    })),
+    javascriptWebResources: webResourceEvidence.javascript.map(resource => ({
+      id: normalizeGuid(resource.webresourceid),
+      name: resource.name || resource.displayname || "",
+      displayName: resource.displayname || resource.name || "",
+      isManaged: Boolean(resource.ismanaged),
+      modifiedOn: resource.modifiedon || "",
+    })),
     pluginSteps: pluginStepSolutionRows(solutionComponents, pluginStepEvidence).map(({ component, step }) => ({
       id: normalizeGuid(component.objectid),
       name: step?.displayName || "Plugin step detail not resolved",
@@ -3869,6 +6695,18 @@ async function runSkill(body) {
   if (skill.id === "solution-ootb-columns") {
     return reviewSolutionOotbColumns(body);
   }
+  if (skill.id === "solution-form-customisation-review") {
+    return reviewSolutionForms(body);
+  }
+  if (skill.id === "solution-javascript-documentation") {
+    return documentSolutionJavaScript(body);
+  }
+  if (skill.id === "solution-plugin-assembly-step-review") {
+    return reviewSolutionPluginAssemblies(body);
+  }
+  if (skill.id === "deployed-code-review") {
+    return reviewDeployedCode(body);
+  }
   if (skill.id === "dynamics-app-customisation-breakdown") {
     return assessDynamicsAppCustomisation(body);
   }
@@ -3983,6 +6821,6 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(DEFAULT_PORT, "127.0.0.1", () => {
-  console.log(`Assurance app running at http://127.0.0.1:${DEFAULT_PORT}`);
+  console.log(`Assurance 360 running at http://127.0.0.1:${DEFAULT_PORT}`);
   console.log(`Workspace: ${ROOT}`);
 });

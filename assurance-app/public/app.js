@@ -1,4 +1,5 @@
 const clientSelect = document.querySelector("#clientSelect");
+const environmentSelect = document.querySelector("#environmentSelect");
 const clientFacts = document.querySelector("#clientFacts");
 const refreshClients = document.querySelector("#refreshClients");
 const runSkillButton = document.querySelector("#runSkill");
@@ -39,6 +40,11 @@ function selectedClient() {
   return clients.find(item => item.name === clientSelect.value);
 }
 
+function selectedEnvironment() {
+  const client = selectedClient();
+  return client?.environments?.find(item => item.ref === environmentSelect.value);
+}
+
 function selectedSkill() {
   return skills.find(item => item.id === skillSelect.value);
 }
@@ -61,6 +67,10 @@ function requiresApp(skill) {
 
 function supportsLocalSolution(skill) {
   return Boolean(skill?.supportsLocalSolution);
+}
+
+function requiresLocalPath(skill) {
+  return Boolean(skill?.parameters?.localPath?.enabled);
 }
 
 function usingLocalSolutionSource() {
@@ -93,22 +103,23 @@ function appendDetailList(container, title, items) {
 }
 
 function updateRunButtonState() {
-  const client = selectedClient();
+  const environment = selectedEnvironment();
   const skill = selectedSkill();
   const localSource = usingLocalSolutionSource();
-  const missingLocalSolution = localSource && !localSolutionPath.value.trim();
+  const localPathRequired = requiresLocalPath(skill);
+  const missingLocalPath = (localSource || localPathRequired) && !localSolutionPath.value.trim();
   const missingSolution = !localSource && requiresSolution(skill) && !solutionSelect.value;
   const missingSolutions = !localSource && requiresSolutionMulti(skill) && !selectedSolutionNames().length;
   const missingApp = !localSource && requiresApp(skill) && !appSelect.value;
-  const missingPowerPlatform = Boolean(!localSource && skill?.requiresPowerPlatform && client && !client.hasPowerPlatform);
+  const missingPowerPlatform = Boolean(!localSource && skill?.requiresPowerPlatform && environment && !environment.hasPowerPlatform);
 
   runSkillButton.textContent = isRunning ? "Running..." : (skill?.runLabel || "Run Skill");
   runSkillButton.disabled = Boolean(
     isRunning ||
-    !client ||
+    !environment ||
     !skill ||
     !skill.available ||
-    missingLocalSolution ||
+    missingLocalPath ||
     missingSolution ||
     missingSolutions ||
     missingApp ||
@@ -122,13 +133,42 @@ function percent(part, total) {
 }
 
 function renderClients() {
+  const previousClient = clientSelect.value;
   clientSelect.innerHTML = "";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Select a client";
+  clientSelect.append(placeholder);
   for (const client of clients) {
     const option = document.createElement("option");
     option.value = client.name;
     option.textContent = client.name;
     clientSelect.append(option);
   }
+  if ([...clientSelect.options].some(option => option.value === previousClient)) {
+    clientSelect.value = previousClient;
+  }
+  renderEnvironments();
+}
+
+function renderEnvironments() {
+  const previousEnvironment = environmentSelect.value;
+  const client = selectedClient();
+  environmentSelect.innerHTML = "";
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = client ? "Select an environment" : "Select a client first";
+  environmentSelect.append(placeholder);
+  for (const environment of client?.environments || []) {
+    const option = document.createElement("option");
+    option.value = environment.ref;
+    option.textContent = environment.name;
+    environmentSelect.append(option);
+  }
+  if ([...environmentSelect.options].some(option => option.value === previousEnvironment)) {
+    environmentSelect.value = previousEnvironment;
+  }
+  environmentSelect.disabled = !client || !client.environments?.length;
   renderClientFacts();
 }
 
@@ -195,10 +235,22 @@ function renderSkillDetails() {
 
   const localSourceSupported = supportsLocalSolution(skill);
   const localSource = usingLocalSolutionSource();
+  const localPathConfig = skill.parameters?.localPath || {};
+  const localPathRequired = requiresLocalPath(skill);
+  const showLocalPath = (localSourceSupported && localSource) || localPathRequired;
   solutionSourceField.hidden = !localSourceSupported;
   solutionSourceSelect.disabled = !localSourceSupported;
-  localSolutionField.hidden = !localSourceSupported || !localSource;
-  localSolutionPath.disabled = !localSourceSupported || !localSource;
+  localSolutionField.hidden = !showLocalPath;
+  localSolutionPath.disabled = !showLocalPath;
+  const localPathLabel = localSolutionField.querySelector("span");
+  if (localPathLabel) {
+    localPathLabel.textContent = localPathRequired
+      ? (localPathConfig.label || "Local folder path")
+      : "Local solution path";
+  }
+  localSolutionPath.placeholder = localPathRequired
+    ? (localPathConfig.placeholder || "C:\\path\\to\\deployed-code-folder")
+    : "C:\\path\\solution.zip or extracted folder";
 
   const windowConfig = skill.parameters?.reportingWindow || {};
   reportingWindowField.hidden = !supportsReportingWindow(skill);
@@ -216,12 +268,12 @@ function renderSkillDetails() {
     }
   }
 
-  solutionField.hidden = localSource || !requiresSolution(skill);
-  solutionSelect.disabled = localSource || !requiresSolution(skill) || !solutions.length;
-  solutionMultiField.hidden = localSource || !requiresSolutionMulti(skill);
-  solutionMultiSelect.disabled = localSource || !requiresSolutionMulti(skill) || !solutions.length;
-  appField.hidden = localSource || !requiresApp(skill);
-  appSelect.disabled = localSource || !requiresApp(skill) || !apps.length;
+  solutionField.hidden = localSource || localPathRequired || !requiresSolution(skill);
+  solutionSelect.disabled = localSource || localPathRequired || !requiresSolution(skill) || !solutions.length;
+  solutionMultiField.hidden = localSource || localPathRequired || !requiresSolutionMulti(skill);
+  solutionMultiSelect.disabled = localSource || localPathRequired || !requiresSolutionMulti(skill) || !solutions.length;
+  appField.hidden = localSource || localPathRequired || !requiresApp(skill);
+  appSelect.disabled = localSource || localPathRequired || !requiresApp(skill) || !apps.length;
 
   updateRunButtonState();
 }
@@ -267,15 +319,18 @@ function renderApps() {
 
 function renderClientFacts() {
   const client = selectedClient();
-  if (!client) {
+  const environment = selectedEnvironment();
+  if (!client || !environment) {
     clientFacts.innerHTML = "";
     updateRunButtonState();
     return;
   }
   clientFacts.innerHTML = `
-    <div><dt>Power Platform</dt><dd>${client.hasPowerPlatform ? "Configured" : "Missing config"}</dd></div>
-    <div><dt>Environment</dt><dd>${client.environmentUrl || "Not set"}</dd></div>
-    <div><dt>Tenant ID</dt><dd>${client.tenantId || "Not set"}</dd></div>
+    <div><dt>Power Platform</dt><dd>${environment.hasPowerPlatform ? "Configured" : "Missing config"}</dd></div>
+    <div><dt>GitHub</dt><dd>${environment.hasGitHub ? "Configured" : "Optional"}</dd></div>
+    <div><dt>Environment URL</dt><dd>${environment.environmentUrl || "Not set"}</dd></div>
+    <div><dt>Tenant ID</dt><dd>${environment.tenantId || "Not set"}</dd></div>
+    <div><dt>GitHub repo</dt><dd>${[environment.githubOwner, environment.githubRepo].filter(Boolean).join("/") || "Not set"}</dd></div>
   `;
   updateRunButtonState();
 }
@@ -305,18 +360,19 @@ async function loadClients() {
   if (!usingLocalSolutionSource() && requiresApp(selectedSkill())) {
     await loadApps();
   }
-  setStatus(clients.length ? "Ready." : "No configured clients found.");
+  setStatus(clients.length ? "Choose a client." : "No configured clients found.");
 }
 
 async function loadSolutions() {
-  const client = clientSelect.value;
+  const environment = selectedEnvironment();
+  const client = environment?.ref || "";
   solutions = [];
   renderSolutions();
   if (!client) return;
   if (usingLocalSolutionSource()) return;
   if (!requiresSolution(selectedSkill()) && !requiresSolutionMulti(selectedSkill())) return;
-  if (selectedClient()?.hasPowerPlatform === false) {
-    setStatus("Power Platform config is missing for this client.");
+  if (environment?.hasPowerPlatform === false) {
+    setStatus("Power Platform config is missing for this environment.");
     return;
   }
   setStatus("Loading solutions...");
@@ -327,14 +383,15 @@ async function loadSolutions() {
 }
 
 async function loadApps() {
-  const client = clientSelect.value;
+  const environment = selectedEnvironment();
+  const client = environment?.ref || "";
   apps = [];
   renderApps();
   if (!client) return;
   if (usingLocalSolutionSource()) return;
   if (!requiresApp(selectedSkill())) return;
-  if (selectedClient()?.hasPowerPlatform === false) {
-    setStatus("Power Platform config is missing for this client.");
+  if (environment?.hasPowerPlatform === false) {
+    setStatus("Power Platform config is missing for this environment.");
     return;
   }
   setStatus("Loading Dynamics apps...");
@@ -408,6 +465,134 @@ function renderOotbColumnsSummary(data) {
     appendTextCell(row, "");
     appendTextCell(row, "");
     appendTextCell(row, "");
+    appendTextCell(row, "");
+    summaryBody.append(row);
+  }
+}
+
+function renderFormCustomisationSummary(data) {
+  summaryHead.innerHTML = `
+    <th>Table</th>
+    <th>Table Status</th>
+    <th>Forms</th>
+    <th>Custom Forms</th>
+    <th>OOTB Forms</th>
+    <th>Reviewed Forms</th>
+  `;
+  summaryBody.innerHTML = "";
+  for (const table of data.tables || []) {
+    const row = document.createElement("tr");
+    const forms = (table.forms || [])
+      .map(form => `${form.status} ${form.name} (${form.type})`)
+      .join("; ");
+    appendTextCell(row, `${table.displayName} (${table.logicalName})`);
+    appendTextCell(row, table.tableStatus);
+    appendTextCell(row, table.formCount);
+    appendTextCell(row, table.customFormCount);
+    appendTextCell(row, table.ootbFormCount);
+    appendTextCell(row, forms || "No form components found");
+    summaryBody.append(row);
+  }
+  if (!summaryBody.children.length) {
+    const row = document.createElement("tr");
+    appendTextCell(row, "No OOTB Dataverse table forms found in the selected solution");
+    appendTextCell(row, "");
+    appendTextCell(row, "");
+    appendTextCell(row, "");
+    appendTextCell(row, "");
+    appendTextCell(row, "");
+    summaryBody.append(row);
+  }
+}
+
+function renderJavaScriptDocumentationSummary(data) {
+  summaryHead.innerHTML = `
+    <th>Web Resource</th>
+    <th>Function</th>
+    <th>Applied Where</th>
+    <th>Explanation</th>
+    <th>Fields</th>
+  `;
+  summaryBody.innerHTML = "";
+  for (const item of data.resourceFunctions || []) {
+    const row = document.createElement("tr");
+    appendTextCell(row, item.webResourceName || "");
+    appendTextCell(row, item.functionName || "");
+    appendTextCell(row, (item.appliedWhere || []).join("; ") || "Not applied by form handler registration");
+    appendTextCell(row, item.explanation || "");
+    appendTextCell(row, (item.fields || []).join(", ") || "None");
+    summaryBody.append(row);
+  }
+  if (!summaryBody.children.length) {
+    const row = document.createElement("tr");
+    appendTextCell(row, "No custom JavaScript functions found in the selected solution");
+    appendTextCell(row, "");
+    appendTextCell(row, "");
+    appendTextCell(row, "");
+    appendTextCell(row, "");
+    summaryBody.append(row);
+  }
+}
+
+function renderPluginAssemblyStepSummary(data) {
+  summaryHead.innerHTML = `
+    <th>Assembly</th>
+    <th>Plug-in Type</th>
+    <th>Step</th>
+    <th>Message</th>
+    <th>Table</th>
+    <th>Filtering Fields</th>
+    <th>Image Fields</th>
+  `;
+  summaryBody.innerHTML = "";
+  for (const item of data.stepRows || []) {
+    const row = document.createElement("tr");
+    appendTextCell(row, item.assemblyName || "");
+    appendTextCell(row, item.pluginTypeName || "");
+    appendTextCell(row, item.stepName || "");
+    appendTextCell(row, item.messageName || "");
+    appendTextCell(row, item.tableName || "");
+    appendTextCell(row, item.filteringFieldsLabel || "");
+    appendTextCell(row, item.imageFieldsLabel || "");
+    summaryBody.append(row);
+  }
+  if (!summaryBody.children.length) {
+    const row = document.createElement("tr");
+    appendTextCell(row, "No plug-in assembly steps found in the selected solution");
+    appendTextCell(row, "");
+    appendTextCell(row, "");
+    appendTextCell(row, "");
+    appendTextCell(row, "");
+    appendTextCell(row, "");
+    appendTextCell(row, "");
+    summaryBody.append(row);
+  }
+}
+
+function renderCodeReviewSummary(data) {
+  summaryHead.innerHTML = `
+    <th>Severity</th>
+    <th>Category</th>
+    <th>File</th>
+    <th>Finding</th>
+    <th>Recommendation</th>
+  `;
+  summaryBody.innerHTML = "";
+  for (const finding of data.findings || []) {
+    const row = document.createElement("tr");
+    appendTextCell(row, finding.severity || "");
+    appendTextCell(row, finding.category || "");
+    appendTextCell(row, finding.file || "");
+    appendTextCell(row, finding.title || "");
+    appendTextCell(row, finding.recommendation || "");
+    summaryBody.append(row);
+  }
+  if (!summaryBody.children.length) {
+    const row = document.createElement("tr");
+    appendTextCell(row, "No findings");
+    appendTextCell(row, "");
+    appendTextCell(row, "");
+    appendTextCell(row, "No review findings were generated for the selected folder");
     appendTextCell(row, "");
     summaryBody.append(row);
   }
@@ -630,6 +815,18 @@ function renderSummary(data) {
   } else if (data.skillId === "solution-ootb-columns") {
     resultTitle.textContent = "OOTB Column Review Summary";
     renderOotbColumnsSummary(data);
+  } else if (data.skillId === "solution-form-customisation-review") {
+    resultTitle.textContent = "OOTB Table Form Review Summary";
+    renderFormCustomisationSummary(data);
+  } else if (data.skillId === "solution-javascript-documentation") {
+    resultTitle.textContent = "Custom JavaScript Documentation Summary";
+    renderJavaScriptDocumentationSummary(data);
+  } else if (data.skillId === "solution-plugin-assembly-step-review") {
+    resultTitle.textContent = "Plug-in Assembly Step Review Summary";
+    renderPluginAssemblyStepSummary(data);
+  } else if (data.skillId === "deployed-code-review") {
+    resultTitle.textContent = "Deployed Code Review Summary";
+    renderCodeReviewSummary(data);
   } else if (data.skillId === "dynamics-app-customisation-breakdown") {
     resultTitle.textContent = "Customisation Breakdown Summary";
     renderCustomisationSummary(data);
@@ -644,23 +841,25 @@ function renderSummary(data) {
 }
 
 async function runSkill() {
-  const client = clientSelect.value;
+  const environment = selectedEnvironment();
+  const client = environment?.ref || "";
   const skill = selectedSkill();
   const skillId = skill?.id || "";
   const solution = solutionSelect.value;
   const solutionNames = selectedSolutionNames();
   const appId = appSelect.value;
   const localSource = usingLocalSolutionSource();
-  if (!client || !skillId || (localSource && !localSolutionPath.value.trim()) || (!localSource && requiresSolution(skill) && !solution) || (!localSource && requiresSolutionMulti(skill) && !solutionNames.length) || (!localSource && requiresApp(skill) && !appId)) {
-    setStatus("Choose a client, skill, and required options first.");
+  const localPathRequired = requiresLocalPath(skill);
+  if (!client || !skillId || ((localSource || localPathRequired) && !localSolutionPath.value.trim()) || (!localSource && !localPathRequired && requiresSolution(skill) && !solution) || (!localSource && !localPathRequired && requiresSolutionMulti(skill) && !solutionNames.length) || (!localSource && !localPathRequired && requiresApp(skill) && !appId)) {
+    setStatus("Choose a client, environment, skill, and required options first.");
     return;
   }
   if (!skill.available) {
     setStatus(skill.availabilityMessage || "Selected skill is unavailable.");
     return;
   }
-  if (!localSource && skill.requiresPowerPlatform && selectedClient()?.hasPowerPlatform === false) {
-    setStatus("Power Platform config is missing for this client.");
+  if (!localSource && skill.requiresPowerPlatform && environment?.hasPowerPlatform === false) {
+    setStatus("Power Platform config is missing for this environment.");
     return;
   }
 
@@ -678,13 +877,16 @@ async function runSkill() {
       payload.solutionSource = "local";
       payload.localSolutionPath = localSolutionPath.value.trim();
     }
-    if (!localSource && requiresSolution(skill)) {
+    if (localPathRequired) {
+      payload.localPath = localSolutionPath.value.trim();
+    }
+    if (!localSource && !localPathRequired && requiresSolution(skill)) {
       payload.solution = solution;
     }
-    if (!localSource && requiresSolutionMulti(skill)) {
+    if (!localSource && !localPathRequired && requiresSolutionMulti(skill)) {
       payload.solutionNames = solutionNames;
     }
-    if (!localSource && requiresApp(skill)) {
+    if (!localSource && !localPathRequired && requiresApp(skill)) {
       payload.appId = appId;
     }
     if (supportsReportingWindow(skill)) {
@@ -708,6 +910,14 @@ async function runSkill() {
 
 refreshClients.addEventListener("click", loadClients);
 clientSelect.addEventListener("change", async () => {
+  solutions = [];
+  apps = [];
+  renderSolutions();
+  renderApps();
+  renderEnvironments();
+  setStatus(clientSelect.value ? "Choose an environment." : "Choose a client.");
+});
+environmentSelect.addEventListener("change", async () => {
   solutions = [];
   apps = [];
   renderSolutions();

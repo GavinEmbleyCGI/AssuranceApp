@@ -29,6 +29,11 @@ Credentials are stored under the naming convention `Assurance/<client>/<service>
 | `Assurance/contoso/la` | Log Analytics workspace key |
 | `Assurance/contoso/eid` | Entra ID client secret |
 | `Assurance/contoso/ado` | Azure DevOps PAT |
+| `Assurance/contoso/github` | GitHub fine-grained PAT |
+
+For app clients that use environment subfolders such as `client-folder/contoso/UAT/.env`, include the environment folder in the target name, for example `Assurance/contoso/UAT/pp`.
+
+For GitHub, prefer a fine-grained PAT with the smallest repository set required for review work. Minimum read-only permissions are `Metadata: Read` and `Contents: Read`; add `Pull requests: Read`, `Actions: Read`, or `Commit statuses: Read` only if a skill explicitly needs that evidence.
 
 To store a credential securely without it appearing in shell history:
 
@@ -66,6 +71,9 @@ PP_CLIENT_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 LA_WORKSPACE_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 ADO_ORGANIZATION=https://dev.azure.com/contoso
 ADO_PROJECT=MainProject
+GITHUB_HOST=https://github.com
+GITHUB_OWNER=contoso
+GITHUB_REPO=application-repo
 ```
 
 ### ❌ Never store in .env
@@ -75,6 +83,7 @@ AZURE_CLIENT_SECRET=...     # ❌  belongs in Credential Manager
 PP_CLIENT_SECRET=...        # ❌  belongs in Credential Manager
 LA_WORKSPACE_KEY=...        # ❌  belongs in Credential Manager
 ADO_PAT=...                 # ❌  belongs in Credential Manager
+GITHUB_TOKEN=...            # ❌  belongs in Credential Manager
 ```
 
 ---

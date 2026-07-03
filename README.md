@@ -64,7 +64,7 @@ Open:
 http://127.0.0.1:4785
 ```
 
-The app discovers clients under `client-folder/`, reads non-secret values from each client's `.env`, and uses the existing Windows Credential Manager secret convention for Power Platform operations.
+The app discovers clients under `client-folder/`, then discovers environments from folders that contain a `.env` file. A single-environment client can use `client-folder/<client>/.env`; a multi-environment client can use `client-folder/<client>/<environment>/.env`. The environment selector uses the name of the folder that contains the `.env` file.
 
 Current app skills:
 
@@ -72,6 +72,10 @@ Current app skills:
 - `Document Cloud Flows` — select a Power Platform solution, or use a local exported solution `.zip`/extracted folder, and generate a solution-scoped documentation pack under the client's `markdown/<solution-slug>/` folder.
 - `Cloud Flow Health Report` — select a Power Platform solution and generate a run-history health report for its cloud flows, with configurable 7, 30, or 90 day reporting windows. Local solution packages can produce package-only flow evidence, but run history still requires a live environment.
 - `Review Solution OOTB Columns` — select a Power Platform solution, or use a local exported solution `.zip`/extracted folder, and generate Markdown and Word-compatible `.doc` OOTB column reports for table components, including copy-safe field-type labels. Live Dataverse mode also includes lookup relationships and selected-solution dependency subgrids.
+- `Review OOTB Table Forms` — select a Power Platform solution and generate a Markdown form customisation review for OOTB Dataverse tables only, marking custom forms with a tick and OOTB managed forms with a warning icon.
+- `Document Custom JavaScript` — select a Power Platform solution and generate Markdown documentation for custom/unmanaged JavaScript web resources in the solution, including detected function names, high-level behaviour notes from the source code, and where each function is applied to Dataverse table forms when registered.
+- `Review Plug-in Assemblies` — select a Power Platform solution and generate Markdown documentation for plug-in assemblies, plug-in types, registered steps, messages, impacted Dataverse tables, filtering fields, and plug-in image fields.
+- `Review Deployed Code` — select a local deployed code folder and generate a Markdown static review covering project inventory, git metadata, common security risks, deployment hygiene, dependency repeatability, and maintainability findings.
 - `Dynamics App Customisation Breakdown` — select a model-driven Dynamics app plus one or more Power Platform solutions, or use a local exported solution `.zip`/extracted folder for package-level scoring, then generate Markdown and Word-compatible `.doc` reports that classify UI, data model, automation, integrations, and code footprint as low, medium, or high customisation using area-specific score thresholds and selected solution evidence, including plugin step components from the selected solution(s).
 
 For skills that support local packages, choose `Local solution ZIP/folder` as the solution source and enter either the exported `.zip` path or the extracted folder path. ZIP files are expanded under the selected client's `.local-solution-cache` folder. Offline package analysis cannot read Dataverse dependencies, run history, live app membership, or enriched metadata that is not present in the exported package.
@@ -88,24 +92,38 @@ This configures `~/.npmrc`, installs all CLIs globally (`assurance-pp`, `assuran
 
 ### 2. Create a client folder
 
-Create a subfolder for each client and copy the credential template into it:
+Create a subfolder for each client/environment and copy the credential template into it:
 
 ```powershell
-mkdir contoso
-cp .env.example contoso\.env
-notepad contoso\.env
+mkdir client-folder\contoso\Dev
+cp .env.example client-folder\contoso\Dev\.env
+notepad client-folder\contoso\Dev\.env
 ```
 
 Only fill in sections relevant to that client. Unused variables are harmlessly ignored.
 
 For Power Platform / Dataverse clients, fill in `PP_ENVIRONMENT_URL`, `PP_CLIENT_ID`, and `PP_TENANT_ID`. `PP_TENANT_ID` is a non-secret identifier and should be stored in the client `.env` file so tools do not need to discover it from the Dataverse API.
 
+For GitHub-backed code review context, fill in `GITHUB_HOST`, `GITHUB_OWNER`, and optionally `GITHUB_REPO`. Store the GitHub token separately in Windows Credential Manager as `Assurance/<client>/github` or `Assurance/<client>/<environment>/github` for environment folders. Use a fine-grained GitHub PAT with read-only `Metadata` and `Contents` access.
+
+For multiple environments, repeat the environment folder pattern, for example:
+
+```text
+client-folder/
+  contoso/
+    Dev/.env
+    UAT/.env
+    Prod/.env
+```
+
+The app will show `contoso` as the client and `Dev`, `UAT`, and `Prod` as selectable environments.
+
 ### 3. Run commands
 
 `cd` into the client folder, then run any CLI. The tools automatically load `.env` from the current directory:
 
 ```powershell
-cd C:\Users\gavin.embley\Documents\Codex\repo\Assurance\contoso
+cd C:\Users\gavin.embley\Documents\Codex\repo\Assurance\client-folder\contoso\Dev
 assurance-arm list-subscriptions
 assurance-la workspaces
 assurance-eid list-app-registrations
