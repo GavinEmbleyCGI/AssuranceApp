@@ -1,0 +1,64 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "workloadName": {
+      "value": "assurance"
+    },
+    "environmentName": {
+      "value": "dev"
+    },
+    "location": {
+      "value": "uksouth"
+    },
+    "tags": {
+      "value": {
+        "application": "Assurance 360",
+        "environment": "dev",
+        "owner": "platform-team"
+      }
+    },
+    "appServicePlanSku": {
+      "value": {
+        "name": "B1",
+        "tier": "Basic",
+        "capacity": 1
+      }
+    },
+    "nodeLinuxFxVersion": {
+      "value": "NODE|20-lts"
+    },
+    "entraTenantId": {
+      "value": "00000000-0000-0000-0000-000000000000"
+    },
+    "entraClientId": {
+      "value": "11111111-1111-1111-1111-111111111111"
+    },
+    "entraAllowedAudiences": {
+      "value": [
+        "api://11111111-1111-1111-1111-111111111111"
+      ]
+    },
+    "entraAllowedGroupObjectIds": {
+      "value": []
+    },
+    "additionalAppSettings": {
+      "value": {
+        "ASSURANCE_AUTHZ_MODE": "matrix",
+        "CLIENT_CONFIG_SOURCE": "appsettings",
+        "GITHUB_HOST": "https://github.com",
+        "GITHUB_OWNER": "",
+        "GITHUB_REPO": ""
+      }
+    },
+    "webPublicNetworkAccess": {
+      "value": "Enabled"
+    },
+    "keyVaultPublicNetworkAccess": {
+      "value": "Enabled"
+    },
+    "storagePublicNetworkAccess": {
+      "value": "Enabled"
+    }
+  }
+}

@@ -66,17 +66,21 @@ http://127.0.0.1:4785
 
 The app discovers clients under `client-folder/`, then discovers environments from folders that contain a `.env` file. A single-environment client can use `client-folder/<client>/.env`; a multi-environment client can use `client-folder/<client>/<environment>/.env`. The environment selector uses the name of the folder that contains the `.env` file.
 
+For Azure hosting, Microsoft Entra authentication, app-side authorization, Key Vault, and report storage guidance, see [AZURE_HOSTING_AND_SECURITY.md](AZURE_HOSTING_AND_SECURITY.md). Starter Bicep templates are in [infra/](infra/).
+
 Current app skills:
 
-- `Test Dataverse Connection` — run a read-only query that lists the top 20 account records and writes a connection evidence report under `markdown/_connection-tests/`.
-- `Document Cloud Flows` — select a Power Platform solution, or use a local exported solution `.zip`/extracted folder, and generate a solution-scoped documentation pack under the client's `markdown/<solution-slug>/` folder.
-- `Cloud Flow Health Report` — select a Power Platform solution and generate a run-history health report for its cloud flows, with configurable 7, 30, or 90 day reporting windows. Local solution packages can produce package-only flow evidence, but run history still requires a live environment.
-- `Review Solution OOTB Columns` — select a Power Platform solution, or use a local exported solution `.zip`/extracted folder, and generate Markdown and Word-compatible `.doc` OOTB column reports for table components, including copy-safe field-type labels. Live Dataverse mode also includes lookup relationships and selected-solution dependency subgrids.
-- `Review OOTB Table Forms` — select a Power Platform solution and generate a Markdown form customisation review for OOTB Dataverse tables only, marking custom forms with a tick and OOTB managed forms with a warning icon.
-- `Document Custom JavaScript` — select a Power Platform solution and generate Markdown documentation for custom/unmanaged JavaScript web resources in the solution, including detected function names, high-level behaviour notes from the source code, and where each function is applied to Dataverse table forms when registered.
-- `Review Plug-in Assemblies` — select a Power Platform solution and generate Markdown documentation for plug-in assemblies, plug-in types, registered steps, messages, impacted Dataverse tables, filtering fields, and plug-in image fields.
-- `Review Deployed Code` — select a local deployed code folder and generate a Markdown static review covering project inventory, git metadata, common security risks, deployment hygiene, dependency repeatability, and maintainability findings.
-- `Dynamics App Customisation Breakdown` — select a model-driven Dynamics app plus one or more Power Platform solutions, or use a local exported solution `.zip`/extracted folder for package-level scoring, then generate Markdown and Word-compatible `.doc` reports that classify UI, data model, automation, integrations, and code footprint as low, medium, or high customisation using area-specific score thresholds and selected solution evidence, including plugin step components from the selected solution(s).
+| Skill | What it does |
+|---|---|
+| `testDataverseConnection` | Tests that the Dataverse connection is working by returning the top 20 accounts and writing a connection evidence report. |
+| `documentCloudFlows` | Documents the structure of Cloud Flows in Markdown format and renders accompanying Mermaid, SVG, and FigJam-ready diagrams. |
+| `generateFlowHealth` | Produces a Cloud Flow health report for a selected 7, 30, or 90 day reporting window, highlighting run counts, success and failure rates, and key health observations. |
+| `reviewSolutionOotbColumns` | Outputs a report of out-of-the-box Dataverse fields contained in a solution and identifies where selected-solution dependencies do or do not exist. |
+| `reviewSolutionForms` | Outputs a form customisation review for out-of-the-box Dataverse tables in a selected solution, classifying custom forms and managed OOTB forms. |
+| `documentSolutionJavaScript` | Documents custom or unmanaged JavaScript web resources in a selected solution, including detected functions and where they are applied to table forms. |
+| `reviewSolutionPluginAssemblies` | Outputs a report of plug-in assemblies, plug-in types, registered steps, messages, impacted Dataverse tables, filtering fields, and plug-in image fields. |
+| `reviewDeployedCode` | Reviews a selected local deployed code folder and reports project inventory, git metadata, common security risks, deployment hygiene, dependency repeatability, and maintainability findings. |
+| `assessDynamicsAppCustomisation` | Outputs a report of customisation layered on top of a Dynamics 365 model-driven app, using selected app, solution, and optional offline package evidence. |
 
 For skills that support local packages, choose `Local solution ZIP/folder` as the solution source and enter either the exported `.zip` path or the extracted folder path. ZIP files are expanded under the selected client's `.local-solution-cache` folder. Offline package analysis cannot read Dataverse dependencies, run history, live app membership, or enriched metadata that is not present in the exported package.
 
