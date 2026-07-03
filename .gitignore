@@ -1,1 +1,49 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
 *.env
+
+# Client-specific inputs, generated evidence, and reports
+client-folder/**
+reports/
+**/reports/
+**/.arm-cache/
+**/.la-cache/
+**/.pp-cache/
+**/.eid-cache/
+**/.mc-cache/
+**/.cr-cache/
+**/.def-cache/
+**/.sql-cache/
+**/.ado-cache/
+**/.local-solution-cache/
+
+# Local tool/runtime output
+.assurance-app*.log
+*.log
+*.tmp
+tmp/
+temp/
+.cache/
+
+# Dependencies and build output
+node_modules/
+dist/
+build/
+coverage/
+
+# Local machine/editor configuration
+.claude/
+.agents/
+.vscode/
+.idea/
+*.lnk
+Start-AssuranceApp.cmd
+LOCAL_SETUP.md
+
+# External source checkouts or private tooling used during development
+cgi-mcp-tools-main/

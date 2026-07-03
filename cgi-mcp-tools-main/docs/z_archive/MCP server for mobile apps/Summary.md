@@ -1,1 +1,0 @@
- ChatGPT seems fundamentally unfit for purpose - it cannot call/use the tools in any of the mcp servers. 
