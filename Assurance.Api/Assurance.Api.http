@@ -1,0 +1,6 @@
+@Assurance.Api_HostAddress = http://localhost:5012
+
+GET {{Assurance.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

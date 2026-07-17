@@ -75,6 +75,8 @@ For delegated sign-in, configure `PP_USER_CLIENT_ID` with a public-client App Re
 
 For Azure hosting, Microsoft Entra authentication, app-side authorization, Key Vault, and report storage guidance, see [AZURE_HOSTING_AND_SECURITY.md](AZURE_HOSTING_AND_SECURITY.md). Starter Bicep templates are in [infra/](infra/).
 
+For the complete application design, component responsibilities, API contracts, authentication flows, security model, and ASP.NET migration architecture, see [TECHNICAL_ARCHITECTURE.md](TECHNICAL_ARCHITECTURE.md).
+
 Current app skills:
 
 | Skill | What it does |

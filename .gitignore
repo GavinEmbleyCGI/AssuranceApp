@@ -32,6 +32,8 @@ temp/
 
 # Dependencies and build output
 node_modules/
+**/bin/
+**/obj/
 dist/
 build/
 coverage/
