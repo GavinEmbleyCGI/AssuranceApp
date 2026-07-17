@@ -311,8 +311,13 @@ function sendText(res, status, body, contentType = "text/plain; charset=utf-8") 
   res.end(body);
 }
 
+function isSafeClientSegment(value) {
+  return /^[a-zA-Z0-9_-]+(?: [a-zA-Z0-9_-]+)*$/.test(String(value || ""));
+}
+
 function assertClientName(client) {
-  if (!/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)?$/.test(client || "")) {
+  const segments = String(client || "").split("/");
+  if (segments.length < 1 || segments.length > 2 || segments.some(segment => !isSafeClientSegment(segment))) {
     const error = new Error("Invalid client name.");
     error.status = 400;
     throw error;
@@ -1234,7 +1239,7 @@ async function listClients() {
     const environmentEntries = await fsp.readdir(clientPath, { withFileTypes: true });
     for (const environmentEntry of environmentEntries) {
       if (!environmentEntry.isDirectory()) continue;
-      if (!/^[a-zA-Z0-9_-]+$/.test(environmentEntry.name)) continue;
+      if (!isSafeClientSegment(environmentEntry.name)) continue;
       const envPath = path.join(clientPath, environmentEntry.name, ".env");
       if (!fs.existsSync(envPath)) continue;
       const env = await parseEnvFile(envPath);

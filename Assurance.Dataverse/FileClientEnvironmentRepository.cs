@@ -107,7 +107,23 @@ public sealed class FileClientEnvironmentRepository(IOptions<WorkspaceOptions> o
 
     private static bool Has(string value) => !string.IsNullOrWhiteSpace(value);
     private static string Value(IReadOnlyDictionary<string, string> values, string key) => values.GetValueOrDefault(key) ?? "";
-    private static bool IsSafeSegment(string value) => value.Length > 0 && value.All(character => char.IsLetterOrDigit(character) || character is '_' or '-');
+    private static bool IsSafeSegment(string value)
+    {
+        if (value.Length == 0 || value[0] == ' ' || value[^1] == ' ') return false;
+        var previousWasSpace = false;
+        foreach (var character in value)
+        {
+            if (character == ' ')
+            {
+                if (previousWasSpace) return false;
+                previousWasSpace = true;
+                continue;
+            }
+            if (!char.IsLetterOrDigit(character) && character is not '_' and not '-') return false;
+            previousWasSpace = false;
+        }
+        return true;
+    }
     private static bool IsSafeClientRef(string value)
     {
         var segments = value.Split('/', StringSplitOptions.RemoveEmptyEntries);

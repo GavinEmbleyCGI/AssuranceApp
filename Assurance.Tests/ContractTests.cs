@@ -35,7 +35,7 @@ public sealed class ContractTests
     public async Task ClientRepositoryDiscoversRootEnvironmentWithoutReturningSecrets()
     {
         var root = Path.Combine(Path.GetTempPath(), $"assurance-tests-{Guid.NewGuid():N}");
-        var clientPath = Path.Combine(root, "client-folder", "example");
+        var clientPath = Path.Combine(root, "client-folder", "example", "CVS INT");
         Directory.CreateDirectory(clientPath);
         await File.WriteAllTextAsync(Path.Combine(clientPath, ".env"), "PP_ENVIRONMENT_URL=https://example.crm.dynamics.com\nPP_TENANT_ID=tenant\nPP_CLIENT_ID=app\nPP_USER_CLIENT_ID=user\n");
         try
@@ -43,8 +43,12 @@ public sealed class ContractTests
             var repository = new FileClientEnvironmentRepository(Options.Create(new WorkspaceOptions { WorkspaceRoot = root }));
             var clients = await repository.ListAsync(CancellationToken.None);
             var environment = Assert.Single(Assert.Single(clients).Environments);
+            Assert.Equal("CVS INT", environment.Name);
+            Assert.Equal("example/CVS INT", environment.Ref);
             Assert.True(environment.SupportsAppRegistrationAuth);
             Assert.True(environment.SupportsUserAuth);
+            var config = await repository.GetAsync("example/CVS INT", CancellationToken.None);
+            Assert.Equal("https://example.crm.dynamics.com", config.EnvironmentUrl);
         }
         finally
         {
