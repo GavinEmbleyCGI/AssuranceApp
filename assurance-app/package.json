@@ -1,0 +1,13 @@
+{
+  "name": "assurance-360-local-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local Assurance 360 application",
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js && node --check public/app.js"
+  },
+  "dependencies": {
+    "@azure/msal-node": "^3.3.0"
+  }
+}

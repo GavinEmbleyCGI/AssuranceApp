@@ -1,5 +1,16 @@
 const clientSelect = document.querySelector("#clientSelect");
 const environmentSelect = document.querySelector("#environmentSelect");
+const authenticationPanel = document.querySelector("#authenticationPanel");
+const authenticationMethod = document.querySelector("#authenticationMethod");
+const userAuthenticationArea = document.querySelector("#userAuthenticationArea");
+const userAuthenticationStatus = document.querySelector("#userAuthenticationStatus");
+const signInUser = document.querySelector("#signInUser");
+const signOutUser = document.querySelector("#signOutUser");
+const deviceCodeArea = document.querySelector("#deviceCodeArea");
+const deviceCodeValue = document.querySelector("#deviceCodeValue");
+const deviceCodeLink = document.querySelector("#deviceCodeLink");
+const copyDeviceCode = document.querySelector("#copyDeviceCode");
+const deviceCodeMessage = document.querySelector("#deviceCodeMessage");
 const clientFacts = document.querySelector("#clientFacts");
 const refreshClients = document.querySelector("#refreshClients");
 const runSkillButton = document.querySelector("#runSkill");
@@ -31,6 +42,8 @@ let skills = [];
 let solutions = [];
 let apps = [];
 let isRunning = false;
+let userAuthState = { authenticated: false, account: null, pending: null };
+let authPollTimer = null;
 
 function setStatus(message) {
   statusLine.textContent = message;
@@ -47,6 +60,14 @@ function selectedEnvironment() {
 
 function selectedSkill() {
   return skills.find(item => item.id === skillSelect.value);
+}
+
+function selectedAuthMethod() {
+  return authenticationMethod.value === "user" ? "user" : "appreg";
+}
+
+function userAuthenticationRequired() {
+  return selectedAuthMethod() === "user" && Boolean(selectedSkill()?.requiresPowerPlatform) && !usingLocalSolutionSource();
 }
 
 function supportsReportingWindow(skill) {
@@ -112,6 +133,7 @@ function updateRunButtonState() {
   const missingSolutions = !localSource && requiresSolutionMulti(skill) && !selectedSolutionNames().length;
   const missingApp = !localSource && requiresApp(skill) && !appSelect.value;
   const missingPowerPlatform = Boolean(!localSource && skill?.requiresPowerPlatform && environment && !environment.hasPowerPlatform);
+  const missingUserAuthentication = userAuthenticationRequired() && !userAuthState.authenticated;
 
   runSkillButton.textContent = isRunning ? "Running..." : (skill?.runLabel || "Run Skill");
   runSkillButton.disabled = Boolean(
@@ -123,7 +145,8 @@ function updateRunButtonState() {
     missingSolution ||
     missingSolutions ||
     missingApp ||
-    missingPowerPlatform
+    missingPowerPlatform ||
+    missingUserAuthentication
   );
 }
 
@@ -169,7 +192,140 @@ function renderEnvironments() {
     environmentSelect.value = previousEnvironment;
   }
   environmentSelect.disabled = !client || !client.environments?.length;
+  renderAuthentication();
   renderClientFacts();
+}
+
+function stopAuthenticationPolling() {
+  if (authPollTimer) clearInterval(authPollTimer);
+  authPollTimer = null;
+}
+
+function resetUserAuthenticationState() {
+  stopAuthenticationPolling();
+  userAuthState = { authenticated: false, account: null, pending: null };
+}
+
+function renderAuthentication() {
+  const environment = selectedEnvironment();
+  authenticationPanel.hidden = !environment;
+  if (!environment) {
+    userAuthenticationArea.hidden = true;
+    deviceCodeArea.hidden = true;
+    return;
+  }
+
+  const appRegOption = [...authenticationMethod.options].find(option => option.value === "appreg");
+  const userOption = [...authenticationMethod.options].find(option => option.value === "user");
+  if (appRegOption) appRegOption.disabled = environment.supportsAppRegistrationAuth === false;
+  if (userOption) userOption.disabled = environment.supportsUserAuth === false;
+  if (authenticationMethod.selectedOptions[0]?.disabled) {
+    authenticationMethod.value = environment.supportsAppRegistrationAuth === false && environment.supportsUserAuth ? "user" : "appreg";
+  }
+
+  const usingUser = selectedAuthMethod() === "user";
+  userAuthenticationArea.hidden = !usingUser;
+  if (!usingUser) {
+    deviceCodeArea.hidden = true;
+    userAuthenticationStatus.textContent = "App Registration credentials will be used.";
+    updateRunButtonState();
+    return;
+  }
+
+  const account = userAuthState.account;
+  const pending = userAuthState.pending;
+  if (userAuthState.authenticated && account) {
+    userAuthenticationStatus.textContent = `Signed in as ${account.name || account.username || "Microsoft user"}${account.username && account.name ? ` (${account.username})` : ""}.`;
+    signInUser.textContent = "Sign in as another user";
+    signOutUser.hidden = false;
+    deviceCodeArea.hidden = true;
+  } else if (pending?.status === "pending" || pending?.status === "starting") {
+    userAuthenticationStatus.textContent = "Waiting for Microsoft sign-in to complete...";
+    signInUser.textContent = "Restart sign-in";
+    signOutUser.hidden = true;
+    deviceCodeArea.hidden = !pending.userCode;
+    deviceCodeValue.textContent = pending.userCode || "";
+    deviceCodeLink.href = pending.verificationUri || "https://microsoft.com/devicelogin";
+    deviceCodeMessage.textContent = pending.message || "Enter this code on Microsoft's sign-in page.";
+  } else {
+    userAuthenticationStatus.textContent = pending?.error || "Not signed in.";
+    signInUser.textContent = "Sign in with Microsoft";
+    signOutUser.hidden = true;
+    deviceCodeArea.hidden = true;
+  }
+  updateRunButtonState();
+}
+
+async function refreshUserAuthenticationStatus(loadDependencies = false) {
+  const environment = selectedEnvironment();
+  if (!environment || selectedAuthMethod() !== "user") return;
+  const data = await fetchJson(`/api/powerplatform/auth/status?client=${encodeURIComponent(environment.ref)}`);
+  const becameAuthenticated = !userAuthState.authenticated && data.authenticated;
+  userAuthState = data;
+  renderAuthentication();
+  renderClientFacts();
+  if (data.authenticated) stopAuthenticationPolling();
+  if (becameAuthenticated || (loadDependencies && data.authenticated)) {
+    setStatus("Microsoft user sign-in completed.");
+    if (!usingLocalSolutionSource() && (requiresSolution(selectedSkill()) || requiresSolutionMulti(selectedSkill()))) await loadSolutions();
+    if (!usingLocalSolutionSource() && requiresApp(selectedSkill())) await loadApps();
+  }
+}
+
+function startAuthenticationPolling() {
+  stopAuthenticationPolling();
+  authPollTimer = setInterval(() => {
+    refreshUserAuthenticationStatus(true).catch(error => {
+      stopAuthenticationPolling();
+      setStatus(error.message);
+    });
+  }, 2000);
+}
+
+async function startUserSignIn() {
+  const environment = selectedEnvironment();
+  if (!environment) return;
+  signInUser.disabled = true;
+  setStatus("Starting Microsoft user sign-in...");
+  try {
+    const pending = await fetchJson("/api/powerplatform/auth/sign-in", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client: environment.ref }),
+    });
+    userAuthState = { authenticated: false, account: null, pending };
+    renderAuthentication();
+    startAuthenticationPolling();
+    setStatus("Open Microsoft sign-in and enter the displayed code.");
+  } catch (error) {
+    setStatus(error.message);
+  } finally {
+    signInUser.disabled = false;
+  }
+}
+
+async function signOutMicrosoftUser() {
+  const environment = selectedEnvironment();
+  if (!environment) return;
+  signOutUser.disabled = true;
+  try {
+    await fetchJson("/api/powerplatform/auth/sign-out", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client: environment.ref }),
+    });
+    resetUserAuthenticationState();
+    solutions = [];
+    apps = [];
+    renderSolutions();
+    renderApps();
+    renderAuthentication();
+    setStatus("Microsoft user signed out.");
+  } catch (error) {
+    setStatus(error.message);
+  } finally {
+    signOutUser.disabled = false;
+  }
 }
 
 function renderSkills() {
@@ -327,6 +483,7 @@ function renderClientFacts() {
   }
   clientFacts.innerHTML = `
     <div><dt>Power Platform</dt><dd>${environment.hasPowerPlatform ? "Configured" : "Missing config"}</dd></div>
+    <div><dt>Authentication</dt><dd>${selectedAuthMethod() === "user" ? (userAuthState.authenticated ? "Microsoft user signed in" : "Microsoft user sign-in required") : "App Registration"}</dd></div>
     <div><dt>GitHub</dt><dd>${environment.hasGitHub ? "Configured" : "Optional"}</dd></div>
     <div><dt>Environment URL</dt><dd>${environment.environmentUrl || "Not set"}</dd></div>
     <div><dt>Tenant ID</dt><dd>${environment.tenantId || "Not set"}</dd></div>
@@ -371,12 +528,16 @@ async function loadSolutions() {
   if (!client) return;
   if (usingLocalSolutionSource()) return;
   if (!requiresSolution(selectedSkill()) && !requiresSolutionMulti(selectedSkill())) return;
+  if (selectedAuthMethod() === "user" && !userAuthState.authenticated) {
+    setStatus("Sign in with your Microsoft user account to load solutions.");
+    return;
+  }
   if (environment?.hasPowerPlatform === false) {
     setStatus("Power Platform config is missing for this environment.");
     return;
   }
   setStatus("Loading solutions...");
-  const data = await fetchJson(`/api/powerplatform/solutions?client=${encodeURIComponent(client)}`);
+  const data = await fetchJson(`/api/powerplatform/solutions?client=${encodeURIComponent(client)}&authMethod=${encodeURIComponent(selectedAuthMethod())}`);
   solutions = data.solutions || [];
   renderSolutions();
   setStatus("Ready.");
@@ -390,12 +551,16 @@ async function loadApps() {
   if (!client) return;
   if (usingLocalSolutionSource()) return;
   if (!requiresApp(selectedSkill())) return;
+  if (selectedAuthMethod() === "user" && !userAuthState.authenticated) {
+    setStatus("Sign in with your Microsoft user account to load Dynamics apps.");
+    return;
+  }
   if (environment?.hasPowerPlatform === false) {
     setStatus("Power Platform config is missing for this environment.");
     return;
   }
   setStatus("Loading Dynamics apps...");
-  const data = await fetchJson(`/api/powerplatform/apps?client=${encodeURIComponent(client)}`);
+  const data = await fetchJson(`/api/powerplatform/apps?client=${encodeURIComponent(client)}&authMethod=${encodeURIComponent(selectedAuthMethod())}`);
   apps = data.apps || [];
   renderApps();
   setStatus("Ready.");
@@ -862,6 +1027,10 @@ async function runSkill() {
     setStatus("Power Platform config is missing for this environment.");
     return;
   }
+  if (!localSource && skill.requiresPowerPlatform && selectedAuthMethod() === "user" && !userAuthState.authenticated) {
+    setStatus("Sign in with your Microsoft user account before running this skill.");
+    return;
+  }
 
   isRunning = true;
   updateRunButtonState();
@@ -872,6 +1041,7 @@ async function runSkill() {
     const payload = {
       client,
       skillId,
+      authMethod: selectedAuthMethod(),
     };
     if (localSource) {
       payload.solutionSource = "local";
@@ -909,7 +1079,31 @@ async function runSkill() {
 }
 
 refreshClients.addEventListener("click", loadClients);
+signInUser.addEventListener("click", startUserSignIn);
+signOutUser.addEventListener("click", signOutMicrosoftUser);
+copyDeviceCode.addEventListener("click", async () => {
+  if (!deviceCodeValue.textContent) return;
+  await navigator.clipboard.writeText(deviceCodeValue.textContent);
+  setStatus("Microsoft sign-in code copied.");
+});
+authenticationMethod.addEventListener("change", async () => {
+  resetUserAuthenticationState();
+  solutions = [];
+  apps = [];
+  renderSolutions();
+  renderApps();
+  renderAuthentication();
+  renderClientFacts();
+  if (selectedAuthMethod() === "user") {
+    await refreshUserAuthenticationStatus(true).catch(error => setStatus(error.message));
+  } else {
+    if (!usingLocalSolutionSource() && (requiresSolution(selectedSkill()) || requiresSolutionMulti(selectedSkill()))) await loadSolutions().catch(error => setStatus(error.message));
+    if (!usingLocalSolutionSource() && requiresApp(selectedSkill())) await loadApps().catch(error => setStatus(error.message));
+    setStatus("Using App Registration authentication.");
+  }
+});
 clientSelect.addEventListener("change", async () => {
+  resetUserAuthenticationState();
   solutions = [];
   apps = [];
   renderSolutions();
@@ -918,11 +1112,16 @@ clientSelect.addEventListener("change", async () => {
   setStatus(clientSelect.value ? "Choose an environment." : "Choose a client.");
 });
 environmentSelect.addEventListener("change", async () => {
+  resetUserAuthenticationState();
   solutions = [];
   apps = [];
   renderSolutions();
   renderApps();
+  renderAuthentication();
   renderClientFacts();
+  if (selectedAuthMethod() === "user") {
+    await refreshUserAuthenticationStatus(false).catch(error => setStatus(error.message));
+  }
   if (!usingLocalSolutionSource() && (requiresSolution(selectedSkill()) || requiresSolutionMulti(selectedSkill()))) {
     await loadSolutions().catch(error => setStatus(error.message));
   }

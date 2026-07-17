@@ -1,6 +1,23 @@
 # Dataverse App Registration and Key Vault Authentication
 
-This guide covers only the change to client/environment authentication for Dataverse. It does not cover user sign-in to the Assurance app.
+This guide primarily covers App Registration authentication. The local Assurance app also supports delegated Microsoft user sign-in as an alternative for Dataverse operations. It never collects a user's password; username, password, MFA, and Conditional Access prompts are handled by Microsoft.
+
+## Selectable Authentication Methods
+
+The Assurance app lets the operator choose per run between:
+
+| Method | Use | Credential handling |
+| --- | --- | --- |
+| App Registration | Unattended or application-level Dataverse access | Client secret from Windows Credential Manager locally or Key Vault when hosted |
+| Microsoft user sign-in | Delegated access using the signed-in user's Dataverse roles | Device-code sign-in with Microsoft and an encrypted local MSAL token cache |
+
+Optional non-secret configuration for delegated sign-in:
+
+```env
+PP_USER_CLIENT_ID=22222222-2222-2222-2222-222222222222
+```
+
+Configure this as a public-client App Registration with delegated Dataverse permission and public client flows enabled. It must not be the confidential `PP_CLIENT_ID` that uses the stored client secret. No secret is needed for `PP_USER_CLIENT_ID`. Do not configure or store user passwords. The Resource Owner Password Credentials flow is intentionally not used because it is deprecated, bypasses modern interactive protections, and does not support MFA.
 
 ## Target Model
 

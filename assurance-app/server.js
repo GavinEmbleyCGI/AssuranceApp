@@ -2,7 +2,11 @@ const http = require("http");
 const fs = require("fs");
 const fsp = require("fs/promises");
 const path = require("path");
+const os = require("os");
+const crypto = require("crypto");
+const { AsyncLocalStorage } = require("async_hooks");
 const { spawn } = require("child_process");
+const { PublicClientApplication, InteractionRequiredAuthError } = require("@azure/msal-node");
 
 const ROOT = path.resolve(__dirname, "..");
 const CLIENTS_DIR = path.join(ROOT, "client-folder");
@@ -10,6 +14,11 @@ const PUBLIC_DIR = path.join(__dirname, "public");
 const SKILLS_DIR = path.join(ROOT, ".codex", "skills");
 const DEFAULT_PORT = Number(process.env.PORT || 4785);
 const LOCAL_SOLUTION_CACHE = ".local-solution-cache";
+const AUTH_METHOD_APP_REG = "appreg";
+const AUTH_METHOD_USER = "user";
+const authRequestContext = new AsyncLocalStorage();
+const msalApplications = new Map();
+const pendingDeviceSignIns = new Map();
 const OUTPUT_FILE_TYPES = new Map([
   [".md", { label: "Report", contentType: "text/markdown; charset=utf-8" }],
   [".doc", { label: "Word Doc", contentType: "application/msword; charset=utf-8" }],
@@ -219,12 +228,14 @@ const APP_SKILLS = [
     id: "deployed-code-review",
     displayName: "Review Deployed Code",
     type: "Code Review",
-    summary: "Review source code in a selected deployed folder.",
+    summary: "Recursively review source code and Dataverse plug-in logic in a selected parent folder and all subfolders.",
     skillPath: null,
-    description: "Scans a selected local code folder, detects project type and source inventory, checks for common maintainability, security, deployment, and configuration risks, and writes a Markdown code review report.",
+    description: "Scans files in the selected parent folder and every nested subfolder, identifies Dataverse plug-in entry points and supporting C# logic, detects projects and source inventory throughout the folder tree, checks for common maintainability, security, deployment, and configuration risks, and writes a Markdown code review report.",
     outputs: [
       "Deployed code review report in Markdown",
       "Project inventory, detected frameworks, and git metadata",
+      "Nested Dataverse plug-in classes, messages, stages, tables, fields, SDK operations, and related calls",
+      "Plain-English pseudo-flow descriptions of detected plug-in and supporting business logic",
       "Prioritised findings with file paths and recommendations",
     ],
     supportsLocalSolution: false,
@@ -234,8 +245,8 @@ const APP_SKILLS = [
     parameters: {
       localPath: {
         enabled: true,
-        label: "Code folder path",
-        placeholder: "C:\\path\\to\\deployed-code-folder",
+        label: "Parent code folder path",
+        placeholder: "C:\\path\\to\\parent-code-folder",
       },
       solution: {
         enabled: false,
@@ -341,16 +352,262 @@ async function parseEnvFile(envPath) {
   return result;
 }
 
+function normalizeAuthMethod(value) {
+  return String(value || "").toLowerCase() === AUTH_METHOD_USER ? AUTH_METHOD_USER : AUTH_METHOD_APP_REG;
+}
+
+function currentAuthMethod() {
+  return normalizeAuthMethod(authRequestContext.getStore()?.authMethod);
+}
+
+async function getDataverseEnvironmentConfig(client) {
+  const env = await parseEnvFile(path.join(getClientPath(client), ".env"));
+  const environmentUrl = String(env.PP_ENVIRONMENT_URL || "").replace(/\/$/, "");
+  const tenantId = String(env.PP_TENANT_ID || "");
+  const appClientId = String(env.PP_CLIENT_ID || "");
+  // Interactive OAuth must use a public-client application. Never fall back to
+  // the confidential App Registration used by the client-credentials flow.
+  const userClientId = String(env.PP_USER_CLIENT_ID || "");
+  return { env, environmentUrl, tenantId, appClientId, userClientId };
+}
+
+function validateUserAuthConfig(config) {
+  const missing = [];
+  if (!config.environmentUrl) missing.push("PP_ENVIRONMENT_URL");
+  if (!config.tenantId) missing.push("PP_TENANT_ID");
+  if (!config.userClientId) missing.push("PP_USER_CLIENT_ID");
+  if (missing.length) {
+    const suffix = missing.includes("PP_USER_CLIENT_ID")
+      ? " Add the Application (client) ID of a Microsoft Entra public-client app. This is a client ID only: do not add or store a client secret."
+      : "";
+    const error = new Error(`Microsoft user sign-in configuration is missing: ${missing.join(", ")}.${suffix}`);
+    error.status = 400;
+    throw error;
+  }
+}
+
+class EncryptedMsalTokenCache {
+  constructor(clientId) {
+    this.cacheDir = path.join(os.homedir(), ".mcp-consultant-tools");
+    this.cacheFile = path.join(this.cacheDir, `token-cache-${clientId}.enc`);
+    const machineId = os.hostname() + os.userInfo().username;
+    this.encryptionKey = crypto.scryptSync(machineId, "mcp-powerplatform-auth", 32);
+  }
+
+  createPlugin() {
+    return {
+      beforeCacheAccess: async context => {
+        if (!fs.existsSync(this.cacheFile)) return;
+        try {
+          const encrypted = await fsp.readFile(this.cacheFile);
+          context.tokenCache.deserialize(this.decrypt(encrypted));
+        } catch (error) {
+          console.error(`Microsoft user token cache could not be read: ${error.message}`);
+        }
+      },
+      afterCacheAccess: async context => {
+        if (!context.cacheHasChanged) return;
+        await fsp.mkdir(this.cacheDir, { recursive: true, mode: 0o700 });
+        const encrypted = this.encrypt(context.tokenCache.serialize());
+        await fsp.writeFile(this.cacheFile, encrypted, { mode: 0o600 });
+      },
+    };
+  }
+
+  encrypt(value) {
+    const iv = crypto.randomBytes(16);
+    const cipher = crypto.createCipheriv("aes-256-gcm", this.encryptionKey, iv);
+    const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+    return Buffer.concat([iv, cipher.getAuthTag(), encrypted]);
+  }
+
+  decrypt(value) {
+    if (value.length < 33) throw new Error("Encrypted token cache is invalid.");
+    const decipher = crypto.createDecipheriv("aes-256-gcm", this.encryptionKey, value.subarray(0, 16));
+    decipher.setAuthTag(value.subarray(16, 32));
+    return decipher.update(value.subarray(32)) + decipher.final("utf8");
+  }
+
+  async clear() {
+    if (fs.existsSync(this.cacheFile)) await fsp.unlink(this.cacheFile);
+  }
+}
+
+function userAuthScopes(config) {
+  return [`${config.environmentUrl}/.default`, "offline_access", "openid", "profile"];
+}
+
+async function getMsalApplication(client) {
+  const config = await getDataverseEnvironmentConfig(client);
+  validateUserAuthConfig(config);
+  const key = `${config.tenantId}:${config.userClientId}`;
+  if (!msalApplications.has(key)) {
+    const persistentCache = new EncryptedMsalTokenCache(config.userClientId);
+    const application = new PublicClientApplication({
+      auth: {
+        clientId: config.userClientId,
+        authority: `https://login.microsoftonline.com/${config.tenantId}`,
+      },
+      cache: { cachePlugin: persistentCache.createPlugin() },
+    });
+    msalApplications.set(key, { application, persistentCache });
+  }
+  return { ...msalApplications.get(key), config };
+}
+
+function publicDeviceSignInState(state) {
+  if (!state) return null;
+  return {
+    status: state.status,
+    userCode: state.userCode || "",
+    verificationUri: state.verificationUri || "",
+    message: state.message || "",
+    expiresAt: state.expiresAt || "",
+    account: state.account || null,
+    error: state.error || "",
+  };
+}
+
+async function getUserAuthenticationStatus(client) {
+  assertClientName(client);
+  const { application, config } = await getMsalApplication(client);
+  const pending = pendingDeviceSignIns.get(client);
+  const accounts = await application.getTokenCache().getAllAccounts();
+  const cachedAccount = accounts[0] ? {
+    name: accounts[0].name || "",
+    username: accounts[0].username || "",
+  } : null;
+  const account = cachedAccount || (pending?.status === "authenticated" ? pending.account : null);
+  let authenticated = !accounts[0] && pending?.status === "authenticated";
+  let authenticationError = "";
+  if (accounts[0]) {
+    try {
+      await application.acquireTokenSilent({ account: accounts[0], scopes: userAuthScopes(config) });
+      authenticated = true;
+    } catch (error) {
+      if (error instanceof InteractionRequiredAuthError || /interaction_required|invalid_grant/i.test(String(error?.message || ""))) {
+        authenticationError = "Your Microsoft sign-in requires interaction. Sign in again.";
+      } else {
+        throw error;
+      }
+    }
+  }
+  return {
+    method: AUTH_METHOD_USER,
+    authenticated,
+    account,
+    pending: publicDeviceSignInState(pending) || (authenticationError ? { status: "error", error: authenticationError } : null),
+  };
+}
+
+async function startUserAuthentication(client) {
+  assertClientName(client);
+  const existing = pendingDeviceSignIns.get(client);
+  if (existing?.status === "pending" && Date.parse(existing.expiresAt || "") > Date.now()) {
+    return publicDeviceSignInState(existing);
+  }
+  existing?.cancel?.();
+
+  const { application, persistentCache, config } = await getMsalApplication(client);
+  const cachedAccounts = await application.getTokenCache().getAllAccounts();
+  for (const account of cachedAccounts) await application.getTokenCache().removeAccount(account);
+  await persistentCache.clear();
+  let releaseDetails;
+  let rejectDetails;
+  const detailsReady = new Promise((resolve, reject) => {
+    releaseDetails = resolve;
+    rejectDetails = reject;
+  });
+  const state = {
+    status: "starting",
+    userCode: "",
+    verificationUri: "",
+    message: "Preparing Microsoft sign-in...",
+    expiresAt: "",
+    account: null,
+    error: "",
+    cancel: null,
+  };
+  pendingDeviceSignIns.set(client, state);
+
+  const deviceCodeRequest = {
+    scopes: userAuthScopes(config),
+    deviceCodeCallback: response => {
+      state.status = "pending";
+      state.userCode = response.userCode || "";
+      state.verificationUri = response.verificationUri || "https://microsoft.com/devicelogin";
+      state.message = response.message || "Open the Microsoft sign-in page and enter the displayed code.";
+      state.expiresAt = new Date(Date.now() + Number(response.expiresIn || 900) * 1000).toISOString();
+      releaseDetails();
+    },
+  };
+  state.cancel = () => { deviceCodeRequest.cancel = true; };
+  application.acquireTokenByDeviceCode(deviceCodeRequest).then(result => {
+    state.status = "authenticated";
+    state.account = result.account ? {
+      name: result.account.name || "",
+      username: result.account.username || "",
+    } : null;
+    state.message = "Microsoft user sign-in completed.";
+    state.error = "";
+  }).catch(error => {
+    state.status = "error";
+    state.error = String(error?.message || "Microsoft user sign-in failed.").replace(/\s+/g, " ").trim();
+    state.message = "Microsoft user sign-in failed.";
+    rejectDetails(error);
+  });
+
+  await Promise.race([
+    detailsReady,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("Microsoft sign-in could not be started.")), 15000)),
+  ]);
+  return publicDeviceSignInState(state);
+}
+
+async function signOutUserAuthentication(client) {
+  assertClientName(client);
+  pendingDeviceSignIns.get(client)?.cancel?.();
+  const { application, persistentCache } = await getMsalApplication(client);
+  const accounts = await application.getTokenCache().getAllAccounts();
+  for (const account of accounts) await application.getTokenCache().removeAccount(account);
+  await persistentCache.clear();
+  pendingDeviceSignIns.delete(client);
+  return { authenticated: false, account: null };
+}
+
+async function getUserDataverseAccessToken(client) {
+  const { application, config } = await getMsalApplication(client);
+  const accounts = await application.getTokenCache().getAllAccounts();
+  if (!accounts.length) {
+    const error = new Error("Sign in with your Microsoft user account before using this authentication method.");
+    error.status = 401;
+    throw error;
+  }
+  try {
+    const result = await application.acquireTokenSilent({
+      account: accounts[0],
+      scopes: userAuthScopes(config),
+    });
+    return { accessToken: result.accessToken, config };
+  } catch (error) {
+    if (error instanceof InteractionRequiredAuthError || /interaction_required|invalid_grant/i.test(String(error?.message || ""))) {
+      const authError = new Error("Your Microsoft sign-in has expired or requires interaction. Sign in again.");
+      authError.status = 401;
+      throw authError;
+    }
+    throw error;
+  }
+}
+
 function psString(value) {
   return `'${String(value).replace(/'/g, "''")}'`;
 }
 
-function buildPowerPlatformBootstrapScript(client) {
+function buildPowerPlatformBootstrapScript(client, authMethod = currentAuthMethod()) {
   const envPath = path.join(getClientPath(client), ".env");
   const targetA = `Assurance/${client}/dataverseapi`;
   const targetB = `Assurance/${client}/pp`;
-
-  return `
+  const commonScript = `
 $ErrorActionPreference = 'Stop'
 $envPath = ${psString(envPath)}
 $values = @{}
@@ -363,6 +620,18 @@ foreach ($rawLine in Get-Content -LiteralPath $envPath) {
     $values[$key] = $val
   }
 }
+$env:POWERPLATFORM_URL = $values['PP_ENVIRONMENT_URL']
+$env:POWERPLATFORM_CLIENT_ID = if (${normalizeAuthMethod(authMethod) === AUTH_METHOD_USER ? "$true" : "$false"}) { $values['PP_USER_CLIENT_ID'] } else { $values['PP_CLIENT_ID'] }
+$env:POWERPLATFORM_TENANT_ID = $values['PP_TENANT_ID']
+`;
+
+  if (normalizeAuthMethod(authMethod) === AUTH_METHOD_USER) {
+    return `${commonScript}
+Remove-Item Env:POWERPLATFORM_CLIENT_SECRET -ErrorAction SilentlyContinue
+`;
+  }
+
+  return `${commonScript}
 $source = @'
 using System;
 using System.ComponentModel;
@@ -417,9 +686,7 @@ foreach ($target in @(${psString(targetA)}, ${psString(targetB)})) {
 if ([string]::IsNullOrWhiteSpace($secret)) {
   throw 'No Dataverse app secret found in Windows Credential Manager.'
 }
-$env:POWERPLATFORM_URL = $values['PP_ENVIRONMENT_URL']
 $env:POWERPLATFORM_CLIENT_ID = $values['PP_CLIENT_ID']
-$env:POWERPLATFORM_TENANT_ID = $values['PP_TENANT_ID']
 $env:POWERPLATFORM_CLIENT_SECRET = $secret
 `;
 }
@@ -428,7 +695,7 @@ function buildPowerPlatformScript(client, args) {
   const argsLiteral = args.map(psString).join(", ");
 
   return `
-${buildPowerPlatformBootstrapScript(client)}
+${buildPowerPlatformBootstrapScript(client, currentAuthMethod())}
 $commandArgs = @(${argsLiteral})
 & mcp-pp-cli @commandArgs
 exit $LASTEXITCODE
@@ -437,7 +704,7 @@ exit $LASTEXITCODE
 
 function buildDataverseGetScript(client, apiPath) {
   return `
-${buildPowerPlatformBootstrapScript(client)}
+${buildPowerPlatformBootstrapScript(client, AUTH_METHOD_APP_REG)}
 $baseUrl = $values['PP_ENVIRONMENT_URL'].TrimEnd('/')
 $tenantId = $values['PP_TENANT_ID']
 $clientId = $values['PP_CLIENT_ID']
@@ -463,6 +730,9 @@ $response | ConvertTo-Json -Depth 100
 async function runPowerPlatform(client, args) {
   const clientPath = getClientPath(client);
   await fsp.access(path.join(clientPath, ".env"));
+  if (currentAuthMethod() === AUTH_METHOD_USER) {
+    validateUserAuthConfig(await getDataverseEnvironmentConfig(client));
+  }
 
   return new Promise((resolve, reject) => {
     const child = spawn("powershell.exe", [
@@ -533,6 +803,26 @@ async function runDataverseGet(client, apiPath) {
     const error = new Error("Invalid Dataverse API path.");
     error.status = 400;
     throw error;
+  }
+
+  if (currentAuthMethod() === AUTH_METHOD_USER) {
+    const { accessToken, config } = await getUserDataverseAccessToken(client);
+    const response = await fetch(`${config.environmentUrl}/${apiPath}`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/json",
+        "OData-MaxVersion": "4.0",
+        "OData-Version": "4.0",
+        Prefer: 'odata.include-annotations="OData.Community.Display.V1.FormattedValue"',
+      },
+    });
+    if (!response.ok) {
+      const detail = (await response.text()).replace(/\s+/g, " ").trim().slice(0, 1000);
+      const error = new Error(`Dataverse user request failed with HTTP ${response.status}${detail ? `: ${detail}` : "."}`);
+      error.status = response.status === 401 || response.status === 403 ? response.status : 502;
+      throw error;
+    }
+    return response.json();
   }
 
   return new Promise((resolve, reject) => {
@@ -900,7 +1190,9 @@ function buildReport({ client, solution, start, end, generatedAt, flows, limitat
   lines.push("");
   lines.push("Authentication source:");
   lines.push("- Non-secret environment/client values from `client-folder/<client>/.env`");
-  lines.push("- Dataverse application secret read in memory from Windows Credential Manager");
+  lines.push(currentAuthMethod() === AUTH_METHOD_USER
+    ? "- Delegated Microsoft user token acquired interactively and read from the encrypted local MSAL cache"
+    : "- Dataverse application secret read in memory from Windows Credential Manager");
   if (limitations.length) {
     lines.push("");
     lines.push("Limitations:");
@@ -925,11 +1217,14 @@ async function listClients() {
       environments.push({
         name: entry.name,
         ref: entry.name,
-        hasPowerPlatform: Boolean(env.PP_ENVIRONMENT_URL && env.PP_CLIENT_ID && env.PP_TENANT_ID),
+        hasPowerPlatform: Boolean(env.PP_ENVIRONMENT_URL && env.PP_TENANT_ID && (env.PP_CLIENT_ID || env.PP_USER_CLIENT_ID)),
+        supportsAppRegistrationAuth: Boolean(env.PP_ENVIRONMENT_URL && env.PP_CLIENT_ID && env.PP_TENANT_ID),
+        supportsUserAuth: Boolean(env.PP_ENVIRONMENT_URL && env.PP_TENANT_ID && env.PP_USER_CLIENT_ID),
         hasGitHub: Boolean(env.GITHUB_HOST && env.GITHUB_OWNER),
         environmentUrl: env.PP_ENVIRONMENT_URL || "",
         tenantId: env.PP_TENANT_ID || "",
         clientId: env.PP_CLIENT_ID || "",
+        userClientId: env.PP_USER_CLIENT_ID || "",
         githubHost: env.GITHUB_HOST || "",
         githubOwner: env.GITHUB_OWNER || "",
         githubRepo: env.GITHUB_REPO || "",
@@ -946,11 +1241,14 @@ async function listClients() {
       environments.push({
         name: environmentEntry.name,
         ref: `${entry.name}/${environmentEntry.name}`,
-        hasPowerPlatform: Boolean(env.PP_ENVIRONMENT_URL && env.PP_CLIENT_ID && env.PP_TENANT_ID),
+        hasPowerPlatform: Boolean(env.PP_ENVIRONMENT_URL && env.PP_TENANT_ID && (env.PP_CLIENT_ID || env.PP_USER_CLIENT_ID)),
+        supportsAppRegistrationAuth: Boolean(env.PP_ENVIRONMENT_URL && env.PP_CLIENT_ID && env.PP_TENANT_ID),
+        supportsUserAuth: Boolean(env.PP_ENVIRONMENT_URL && env.PP_TENANT_ID && env.PP_USER_CLIENT_ID),
         hasGitHub: Boolean(env.GITHUB_HOST && env.GITHUB_OWNER),
         environmentUrl: env.PP_ENVIRONMENT_URL || "",
         tenantId: env.PP_TENANT_ID || "",
         clientId: env.PP_CLIENT_ID || "",
+        userClientId: env.PP_USER_CLIENT_ID || "",
         githubHost: env.GITHUB_HOST || "",
         githubOwner: env.GITHUB_OWNER || "",
         githubRepo: env.GITHUB_REPO || "",
@@ -3947,6 +4245,7 @@ function codeReviewRelative(root, filePath) {
 
 async function walkCodeReviewFiles(root, limitations) {
   const files = [];
+  const folders = [];
   let skippedBySize = 0;
   let skippedByLimit = 0;
 
@@ -3962,6 +4261,7 @@ async function walkCodeReviewFiles(root, limitations) {
       limitations.push(`Could not read folder ${current}: ${error.message}`);
       return;
     }
+    folders.push(codeReviewRelative(root, current));
 
     for (const entry of entries) {
       if (files.length >= CODE_REVIEW_MAX_FILES) {
@@ -3998,7 +4298,10 @@ async function walkCodeReviewFiles(root, limitations) {
   await visit(root);
   if (skippedBySize) limitations.push(`${skippedBySize} file(s) were skipped because they exceeded ${CODE_REVIEW_MAX_READ_BYTES} bytes.`);
   if (skippedByLimit) limitations.push(`File scan stopped after ${CODE_REVIEW_MAX_FILES} reviewable file(s).`);
-  return files.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+  return {
+    files: files.sort((a, b) => a.relativePath.localeCompare(b.relativePath)),
+    folders: folders.sort((a, b) => a.localeCompare(b)),
+  };
 }
 
 async function readCodeReviewText(file, limitations) {
@@ -4202,6 +4505,246 @@ function analyzeCodeFile(file, text, findings) {
   }
 }
 
+function collectCodeReviewMatches(text, patterns) {
+  const values = new Set();
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      if (match[1]) values.add(match[1]);
+    }
+  }
+  return [...values].sort((a, b) => a.localeCompare(b));
+}
+
+function detectDataversePluginLogic(file, text) {
+  if (file.extension !== ".cs" || !text.trim()) return null;
+
+  const implementsPlugin = /:\s*[^\r\n{]*\bIPlugin\b/.test(text);
+  const inheritsPluginBase = /:\s*[^\r\n{]*\bPluginBase\b/.test(text);
+  const definesPluginBase = /\bclass\s+PluginBase\b/.test(text);
+  const hasPluginContext = /\bIPluginExecutionContext\b/.test(text);
+  const hasOrganizationService = /\bIOrganizationService(?:Factory)?\b/.test(text);
+  const hasXrmSdk = /\bMicrosoft\.Xrm\.Sdk\b/.test(text);
+  const hasSdkEntityLogic = /\b(?:Entity|EntityReference|QueryExpression|OrganizationRequest|ColumnSet|ConditionExpression)\b/.test(text);
+  const pluginNamedPath = /plugin/i.test(file.relativePath);
+  const isEntryPoint = implementsPlugin || inheritsPluginBase;
+  const isBaseClass = definesPluginBase && implementsPlugin;
+  const isRelatedLogic = hasXrmSdk && (hasOrganizationService || hasSdkEntityLogic);
+  if (!isEntryPoint && !isBaseClass && !(pluginNamedPath && isRelatedLogic) && !(hasPluginContext && hasOrganizationService)) return null;
+
+  const namespaceMatch = text.match(/\bnamespace\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)/);
+  const classMatches = [...text.matchAll(/\b(?:class|interface|record|struct)\s+([A-Za-z_]\w*)\s*(?:\:\s*([^\r\n{]+))?/g)];
+  const pluginClasses = classMatches
+    .filter(match => /\b(?:IPlugin|PluginBase)\b/.test(match[2] || ""))
+    .map(match => match[1]);
+  const classes = pluginClasses.length ? pluginClasses : classMatches.map(match => match[1]);
+  const registrations = [...text.matchAll(/\bRegistration\s*:\s*([a-z][a-z0-9_]*)\s*\|\s*([A-Za-z][A-Za-z0-9]*)\s*\|\s*([^|\r\n*]+?)(?:\s*\|\s*([^\r\n*]+))?\s*(?:\*\/|$)/gim)];
+  const messages = [...new Set([
+    ...registrations.map(match => match[2]),
+    ...collectCodeReviewMatches(text, [
+    /\bMessageName\s*(?:==|!=)\s*["']([A-Za-z][A-Za-z0-9]*)["']/gi,
+    /\bMessageName\s*\.\s*Equals\s*\(\s*["']([A-Za-z][A-Za-z0-9]*)["']/gi,
+    /["']([A-Za-z][A-Za-z0-9]*)["']\s*\.\s*Equals\s*\([^)]*\bMessageName\b/gi,
+    /\bMessageName\.([A-Za-z][A-Za-z0-9]*)\b/g,
+    ]),
+  ])].sort((a, b) => a.localeCompare(b));
+  const stageNumbers = collectCodeReviewMatches(text, [
+    /\b(?:context\.)?Stage\s*(?:==|!=)\s*(10|20|40)\b/gi,
+  ]);
+  const normalizePluginStage = value => {
+    const stage = String(value || "").trim();
+    if (/pre[ -]?validation/i.test(stage)) return "10 (Pre-validation)";
+    if (/pre[ -]?operation/i.test(stage)) return "20 (Pre-operation)";
+    if (/post[ -]?operation/i.test(stage)) return "40 (Post-operation)";
+    return stage;
+  };
+  const stageNames = [...new Set([
+    ...stageNumbers.map(stage => ({
+    10: "10 (Pre-validation)",
+    20: "20 (Pre-operation)",
+    40: "40 (Post-operation)",
+    })[stage] || stage),
+    ...registrations.map(match => normalizePluginStage(match[3])),
+  ])];
+  const targetTables = [...new Set([
+    ...registrations.map(match => match[1]),
+    ...collectCodeReviewMatches(text, [
+    /\b(?:PrimaryEntityName|LogicalName)\s*(?:==|!=)\s*["']([a-z][a-z0-9_]*)["']/gi,
+    ]),
+  ])].sort((a, b) => a.localeCompare(b));
+  const tables = [...new Set([
+    ...targetTables,
+    ...collectCodeReviewMatches(text, [
+    /\bnew\s+(?:Entity|EntityReference|QueryExpression)\s*\(\s*["']([a-z][a-z0-9_]*)["']/gi,
+    /\b(?:Retrieve|Delete)\s*\(\s*["']([a-z][a-z0-9_]*)["']/gi,
+    ]),
+  ])].sort((a, b) => a.localeCompare(b));
+  const fields = collectCodeReviewMatches(text, [
+    /\bGetAttributeValue\s*<[^>]+>\s*\(\s*["']([a-z][a-z0-9_]*)["']/gi,
+    /\[\s*["']([a-z][a-z0-9_]*)["']\s*\]/gi,
+    /\b(?:ConditionExpression|AddCondition)\s*\(\s*["']([a-z][a-z0-9_]*)["']/gi,
+  ]).filter(value => !["target"].includes(value.toLowerCase()));
+  const operations = collectCodeReviewMatches(text, [
+    /\bservice\s*\.\s*(Create|Update|Delete|Retrieve|RetrieveMultiple|Execute)\s*\(/gi,
+  ]);
+  const relatedCalls = [...text.matchAll(/\b([A-Z][A-Za-z0-9_]*(?:Service|Mapper|Handler|Helper))\s*\.\s*([A-Z][A-Za-z0-9_]*)\s*\(/g)]
+    .map(match => `${match[1]}.${match[2]}`)
+    .filter((value, index, values) => values.indexOf(value) === index)
+    .sort((a, b) => a.localeCompare(b));
+  const inputParameters = collectCodeReviewMatches(text, [
+    /\b(?:InputParameters|OutputParameters|PreEntityImages|PostEntityImages)\s*\[\s*["']([^"']+)["']\s*\]/gi,
+  ]);
+  const modes = [...new Set(registrations.map(match => (match[4] || "").trim()).filter(Boolean))];
+  const methods = collectCodeReviewMatches(text, [
+    /\b(?:public|protected|internal|private)\s+(?:static\s+)?(?:abstract\s+|override\s+|virtual\s+)?(?:async\s+)?[A-Za-z_][\w<>,.?\[\]]*\s+([A-Za-z_]\w*)\s*\(/g,
+  ]);
+
+  return {
+    kind: isBaseClass ? "Plug-in base class" : isEntryPoint ? "Plug-in entry point" : "Supporting Dataverse logic",
+    confidence: isEntryPoint || isBaseClass ? "High" : "Medium",
+    file: file.relativePath,
+    namespace: namespaceMatch?.[1] || "",
+    classes,
+    messages,
+    stages: stageNames,
+    modes,
+    targetTables,
+    tables,
+    fields,
+    operations,
+    relatedCalls,
+    inputParameters,
+    methods,
+    referencedBy: [],
+  };
+}
+
+function findCalledPluginLogic(files, fileTextByPath, pluginLogic) {
+  const calledTypes = new Map();
+  for (const item of pluginLogic) {
+    for (const call of item.relatedCalls) {
+      const typeName = call.split(".")[0];
+      if (!calledTypes.has(typeName)) calledTypes.set(typeName, new Set());
+      calledTypes.get(typeName).add(item.file);
+    }
+  }
+
+  const existingFiles = new Set(pluginLogic.map(item => item.file.toLowerCase()));
+  const related = [];
+  for (const file of files.filter(item => item.extension === ".cs" && !existingFiles.has(item.relativePath.toLowerCase()))) {
+    const text = fileTextByPath.get(file.relativePath) || "";
+    const namespaceMatch = text.match(/\bnamespace\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)/);
+    for (const [typeName, referencedBy] of calledTypes) {
+      if (!new RegExp(`\\b(?:class|interface|record|struct)\\s+${typeName}\\b`).test(text)) continue;
+      related.push({
+        kind: "Called application logic",
+        confidence: "High",
+        file: file.relativePath,
+        namespace: namespaceMatch?.[1] || "",
+        classes: [typeName],
+        messages: [],
+        stages: [],
+        modes: [],
+        targetTables: [],
+        tables: [],
+        fields: [],
+        operations: [],
+        relatedCalls: [],
+        inputParameters: [],
+        methods: collectCodeReviewMatches(text, [
+          /\b(?:public|protected|internal|private)\s+(?:static\s+)?(?:async\s+)?[A-Za-z_][\w<>,.?\[\]]*\s+([A-Za-z_]\w*)\s*\(/g,
+        ]),
+        referencedBy: [...referencedBy].sort((a, b) => a.localeCompare(b)),
+      });
+    }
+  }
+  return related;
+}
+
+function csharpXmlSummary(text) {
+  const match = text.match(/<summary>([\s\S]*?)<\/summary>/i);
+  if (!match) return "";
+  return match[1]
+    .split(/\r?\n/)
+    .map(line => line.replace(/^\s*\/\/\/\s?/, "").replace(/^\s*\*\s?/, "").trim())
+    .filter(line => line && !/^Registration\s*:|^Register\s+on\b/i.test(line))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function buildPluginPseudoFlow(item, text) {
+  const steps = [];
+  const summary = csharpXmlSummary(text);
+  if (summary) steps.push(`Purpose: ${summary}`);
+
+  if (item.kind === "Plug-in base class") {
+    if (/\bIPluginExecutionContext\b/.test(text)) steps.push("Obtain the Dataverse plug-in execution context from the service provider.");
+    if (/\bIOrganizationServiceFactory\b/.test(text)) steps.push("Create an Organization Service using the execution user so derived plug-ins can read and write Dataverse data.");
+    if (/\bITracingService\b/.test(text)) steps.push("Obtain the tracing service for operational diagnostics.");
+    if (/\bExecute\s*\(\s*context\s*,\s*service\s*,\s*tracingService\s*\)/i.test(text)) steps.push("Delegate execution to the concrete plug-in implementation with the context, service, and tracing dependencies.");
+    if (/\bInvalidPluginExecutionException\b/.test(text)) steps.push("Preserve known plug-in exceptions; trace unexpected exceptions and return them to Dataverse as plug-in execution failures.");
+    return steps;
+  }
+
+  if (item.kind === "Plug-in entry point") {
+    const triggerParts = [];
+    if (item.modes.length) triggerParts.push(item.modes.join(" or ").toLowerCase());
+    if (item.messages.length) triggerParts.push(`${item.messages.join("/")} message`);
+    if (item.targetTables.length) triggerParts.push(`for ${item.targetTables.join(", ")}`);
+    if (item.stages.length) triggerParts.push(`at ${item.stages.join(" or ")}`);
+    if (triggerParts.length) steps.push(`Run ${triggerParts.join(" ")}.`);
+
+    if (/\bMessageName\s*(?:==|!=)|\bStage\s*(?:==|!=)/i.test(text)) {
+      steps.push("Stop without making changes when the message or pipeline stage does not match the expected registration.");
+    }
+    if (/\bInputParameters\s*\[\s*["']Target["']\s*\]/i.test(text)) {
+      steps.push("Read the Target row from the plug-in input parameters; stop if a usable Dataverse entity was not supplied.");
+    }
+    if (/\bLogicalName\s*(?:==|!=)/i.test(text)) {
+      steps.push(`Stop when the Target table is not one of the supported tables${item.targetTables.length ? ` (${item.targetTables.join(", ")})` : ""}.`);
+    }
+    if (/\bBuildAddressUpdates\s*\(/.test(text)) steps.push("Translate changed account/contact address attributes into customer address fields; stop when no supported address fields changed.");
+    if (/\bGetAddressNumber\s*\(/.test(text)) steps.push("Determine whether address slot 1, 2, or 3 changed from the Target attribute names.");
+
+    const mapperTypes = collectCodeReviewMatches(text, [
+      /\bnew\s+([A-Za-z_]\w*Mapper)\s*\(/g,
+    ]);
+    if (mapperTypes.length && /\.ToModel\s*\(/.test(text)) steps.push(`Map the Dataverse Target into a domain model using ${mapperTypes.join(", ")}.`);
+    if (item.relatedCalls.length) steps.push(`Invoke the supporting business logic: ${item.relatedCalls.join(", ")}.`);
+    if (mapperTypes.length && /\.ApplyToEntity\s*\(/.test(text)) steps.push("Apply the processed domain-model values back onto the Target row before Dataverse continues the operation.");
+
+    if (/\bnew\s+QueryExpression\s*\(/.test(text)) {
+      steps.push(`Query Dataverse for matching ${item.tables.includes("customeraddress") ? "customeraddress rows" : "rows"}, applying the configured filter conditions.`);
+    }
+    if (/\.RetrieveMultiple\s*\(/.test(text) && /\.Count\s*==\s*0/.test(text) && /\.Create\s*\(/.test(text) && /\.Update\s*\(/.test(text)) {
+      steps.push("If no matching row exists, create one; otherwise apply the changed values to each match and update it.");
+    } else if (item.operations.length) {
+      steps.push(`Perform these Dataverse operations as required by the branches in the code: ${item.operations.join(", ")}.`);
+    }
+    return steps;
+  }
+
+  if (item.kind === "Supporting Dataverse logic") {
+    if (/\bMapper\b/i.test(item.classes.join(" ")) || /\bToModel\s*\(|\bApplyToEntity\s*\(/.test(text)) {
+      steps.push(`Map Dataverse entity attributes${item.fields.length ? ` (${compactList(item.fields, 12)})` : ""} between SDK entities and domain models.`);
+    } else {
+      steps.push("Provide supporting Dataverse SDK entity or query logic used by the plug-in implementation.");
+    }
+    if (item.methods.length) steps.push(`Expose the supporting methods: ${item.methods.join(", ")}.`);
+    return steps;
+  }
+
+  if (item.kind === "Called application logic") {
+    if (item.referencedBy.length) steps.push(`Run as business logic called by ${item.referencedBy.map(value => path.posix.basename(value, ".cs")).join(", ")}.`);
+    if (item.methods.length) steps.push(`Coordinate the application rules through ${item.methods.join(", ")}.`);
+    if (/\bIsNullOrWhiteSpace\s*\(/.test(text) && /\bInvalidOperationException\b/.test(text)) steps.push("Validate required model values and stop processing with an error when required data is missing.");
+    if (/\?\?=/.test(text)) steps.push("Populate default model values only when those values have not already been supplied.");
+    return steps;
+  }
+
+  return steps;
+}
+
 function codeReviewExtensionInventory(files) {
   const counts = new Map();
   for (const file of files) {
@@ -4212,47 +4755,66 @@ function codeReviewExtensionInventory(files) {
     .sort((a, b) => b.count - a.count || a.extension.localeCompare(b.extension));
 }
 
+function codeReviewFolderInventory(files, folders) {
+  const counts = new Map(folders.map(folder => [folder, 0]));
+  for (const file of files) {
+    const folder = path.posix.dirname(file.relativePath);
+    counts.set(folder, (counts.get(folder) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([folder, count]) => ({ folder, count }))
+    .sort((a, b) => {
+      if (a.folder === ".") return -1;
+      if (b.folder === ".") return 1;
+      return a.folder.localeCompare(b.folder);
+    });
+}
+
 function detectCodeReviewProject(root, files, fileTextByPath, findings) {
-  const byName = new Map(files.map(file => [file.relativePath.toLowerCase(), file]));
-  const hasFile = name => byName.has(name.toLowerCase()) || files.some(file => path.basename(file.relativePath).toLowerCase() === name.toLowerCase());
+  const byPath = new Map(files.map(file => [file.relativePath.toLowerCase(), file]));
+  const hasFile = name => files.some(file => path.basename(file.relativePath).toLowerCase() === name.toLowerCase());
+  const hasFileInFolder = (folder, name) => byPath.has(path.posix.join(folder, name).toLowerCase());
   const projectTypes = [];
   const frameworks = new Set();
-  const packageFile = byName.get("package.json");
+  const packageFiles = files.filter(file => path.basename(file.relativePath).toLowerCase() === "package.json");
 
-  if (packageFile) {
+  if (packageFiles.length) {
     projectTypes.push("Node.js / JavaScript");
-    try {
-      const packageJson = JSON.parse(fileTextByPath.get(packageFile.relativePath) || "{}");
-      const deps = { ...(packageJson.dependencies || {}), ...(packageJson.devDependencies || {}) };
-      for (const [name] of Object.entries(deps)) {
-        if (["react", "next", "vue", "angular", "express", "fastify", "koa", "vite", "typescript"].includes(name)) frameworks.add(name);
-      }
-      if (!packageJson.scripts?.test) {
+    for (const packageFile of packageFiles) {
+      const packageFolder = path.posix.dirname(packageFile.relativePath);
+      try {
+        const packageJson = JSON.parse(fileTextByPath.get(packageFile.relativePath) || "{}");
+        const deps = { ...(packageJson.dependencies || {}), ...(packageJson.devDependencies || {}) };
+        for (const [name] of Object.entries(deps)) {
+          if (["react", "next", "vue", "angular", "@angular/core", "express", "fastify", "koa", "vite", "typescript"].includes(name)) frameworks.add(name);
+        }
+        if (!packageJson.scripts?.test) {
+          addCodeFinding(findings, {
+            severity: "Low",
+            category: "Testing",
+            file: packageFile.relativePath,
+            title: "No npm test script declared",
+            recommendation: "Add a repeatable test script so deployed code can be verified consistently.",
+          });
+        }
+      } catch {
         addCodeFinding(findings, {
-          severity: "Low",
-          category: "Testing",
-          file: "package.json",
-          title: "No npm test script declared",
-          recommendation: "Add a repeatable test script so deployed code can be verified consistently.",
+          severity: "Medium",
+          category: "Build metadata",
+          file: packageFile.relativePath,
+          title: "package.json could not be parsed",
+          recommendation: "Fix package metadata so dependency and script checks can run reliably.",
         });
       }
-    } catch {
-      addCodeFinding(findings, {
-        severity: "Medium",
-        category: "Build metadata",
-        file: "package.json",
-        title: "package.json could not be parsed",
-        recommendation: "Fix package metadata so dependency and script checks can run reliably.",
-      });
-    }
-    if (!hasFile("package-lock.json") && !hasFile("pnpm-lock.yaml") && !hasFile("yarn.lock")) {
-      addCodeFinding(findings, {
-        severity: "Medium",
-        category: "Dependency management",
-        file: "package.json",
-        title: "No JavaScript lockfile found",
-        recommendation: "Commit a package lockfile to make deployments reproducible.",
-      });
+      if (!hasFileInFolder(packageFolder, "package-lock.json") && !hasFileInFolder(packageFolder, "pnpm-lock.yaml") && !hasFileInFolder(packageFolder, "yarn.lock")) {
+        addCodeFinding(findings, {
+          severity: "Medium",
+          category: "Dependency management",
+          file: packageFile.relativePath,
+          title: "No JavaScript lockfile found beside package.json",
+          recommendation: "Commit a package lockfile for this project to make deployments reproducible.",
+        });
+      }
     }
   }
 
@@ -4263,7 +4825,7 @@ function detectCodeReviewProject(root, files, fileTextByPath, findings) {
   if (hasFile("dockerfile")) projectTypes.push("Docker");
   if (!projectTypes.length) projectTypes.push("Unclassified source folder");
 
-  if (!hasFile("readme.md")) {
+  if (!byPath.has("readme.md")) {
     addCodeFinding(findings, {
       severity: "Low",
       category: "Documentation",
@@ -4272,7 +4834,7 @@ function detectCodeReviewProject(root, files, fileTextByPath, findings) {
       recommendation: "Add a short deployment and operations README for the folder under review.",
     });
   }
-  if (!hasFile(".gitignore")) {
+  if (!byPath.has(".gitignore")) {
     addCodeFinding(findings, {
       severity: "Medium",
       category: "Repository hygiene",
@@ -4282,8 +4844,8 @@ function detectCodeReviewProject(root, files, fileTextByPath, findings) {
     });
   }
 
-  const dockerfile = files.find(file => path.basename(file.relativePath).toLowerCase() === "dockerfile");
-  if (dockerfile) {
+  const dockerfiles = files.filter(file => path.basename(file.relativePath).toLowerCase() === "dockerfile");
+  for (const dockerfile of dockerfiles) {
     const dockerText = fileTextByPath.get(dockerfile.relativePath) || "";
     if (/^FROM\s+.+:latest\b/im.test(dockerText)) {
       addCodeFinding(findings, {
@@ -4394,7 +4956,7 @@ function resolveCodeReviewFolder(localPath) {
   return path.resolve(rawPath);
 }
 
-function buildCodeReviewReport({ client, sourceFolder, generatedAt, projectProfile, git, github, inventory, findings, totals, limitations }) {
+function buildCodeReviewReport({ client, sourceFolder, generatedAt, projectProfile, git, github, inventory, pluginLogic, findings, totals, limitations }) {
   const lines = [];
   lines.push(`# ${path.basename(sourceFolder)} Deployed Code Review`);
   lines.push("");
@@ -4407,6 +4969,11 @@ function buildCodeReviewReport({ client, sourceFolder, generatedAt, projectProfi
   lines.push("| Measure | Count |");
   lines.push("| --- | ---: |");
   lines.push(`| Reviewable files scanned | ${totals.filesScanned} |`);
+  lines.push(`| Folders scanned | ${totals.foldersScanned} |`);
+  lines.push(`| Files in selected parent folder | ${totals.parentFilesScanned} |`);
+  lines.push(`| Files in nested subfolders | ${totals.nestedFilesScanned} |`);
+  lines.push(`| C# files scanned | ${totals.csharpFilesScanned} |`);
+  lines.push(`| Dataverse plug-in/supporting C# files detected | ${totals.pluginLogicFiles} |`);
   lines.push(`| High findings | ${totals.highFindings} |`);
   lines.push(`| Medium findings | ${totals.mediumFindings} |`);
   lines.push(`| Low findings | ${totals.lowFindings} |`);
@@ -4425,6 +4992,46 @@ function buildCodeReviewReport({ client, sourceFolder, generatedAt, projectProfi
   lines.push(`| GitHub config | ${github.configured ? markdownCell(`${github.host}/${github.owner}${github.repo ? `/${github.repo}` : ""}`) : "Not configured"} |`);
   lines.push(`| GitHub credential target | ${markdownCell(github.credentialTarget)} |`);
   lines.push("");
+  lines.push("## Dataverse Plug-in Logic");
+  lines.push("");
+  lines.push("The review checks every scanned `.cs` file at every folder depth for `IPlugin`, `PluginBase`, execution context, Organization Service, and Dataverse SDK entity/query patterns.");
+  lines.push("");
+  lines.push("| Type | Confidence | Class | File | Message | Stage/mode | Tables | SDK operations | Methods / related calls | Referenced by | Inputs/images |");
+  lines.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+  for (const item of pluginLogic) {
+    const stagesAndModes = [...item.stages, ...item.modes];
+    const methodsAndCalls = [...item.methods, ...item.relatedCalls];
+    lines.push(`| ${markdownCell(item.kind)} | ${markdownCell(item.confidence)} | ${markdownCell(compactList(item.classes))} | ${markdownCell(item.file)} | ${markdownCell(compactList(item.messages))} | ${markdownCell(compactList(stagesAndModes))} | ${markdownCell(compactList(item.tables))} | ${markdownCell(compactList(item.operations))} | ${markdownCell(compactList(methodsAndCalls))} | ${markdownCell(compactList(item.referencedBy))} | ${markdownCell(compactList(item.inputParameters))} |`);
+  }
+  if (!pluginLogic.length) {
+    lines.push("| None detected |  |  |  |  |  |  |  |  |  |  |");
+  }
+  lines.push("");
+  lines.push("### Dataverse Fields Referenced");
+  lines.push("");
+  lines.push("| File | Fields |");
+  lines.push("| --- | --- |");
+  for (const item of pluginLogic.filter(entry => entry.fields.length)) {
+    lines.push(`| ${markdownCell(item.file)} | ${markdownCell(compactList(item.fields, 30))} |`);
+  }
+  if (!pluginLogic.some(entry => entry.fields.length)) lines.push("| None detected |  |");
+  lines.push("");
+  lines.push("### Plug-in Pseudo-flow");
+  lines.push("");
+  lines.push("These descriptions are inferred deterministically from the C# source and should be confirmed against the deployed plug-in step registrations.");
+  lines.push("");
+  for (const item of pluginLogic) {
+    lines.push(`#### ${item.classes[0] || path.posix.basename(item.file, ".cs")}`);
+    lines.push("");
+    lines.push(`Source: ${item.file}`);
+    lines.push("");
+    for (let index = 0; index < item.pseudoFlow.length; index += 1) {
+      lines.push(`${index + 1}. ${item.pseudoFlow[index]}`);
+    }
+    if (!item.pseudoFlow.length) lines.push("1. No reliable pseudo-flow could be inferred from the static source patterns.");
+    lines.push("");
+  }
+  if (!pluginLogic.length) lines.push("No Dataverse plug-in logic was detected.", "");
   lines.push("## Findings");
   lines.push("");
   lines.push("| Severity | Category | File | Line | Finding | Recommendation |");
@@ -4445,9 +5052,20 @@ function buildCodeReviewReport({ client, sourceFolder, generatedAt, projectProfi
   }
   if (!inventory.extensions.length) lines.push("| No reviewable files found | 0 |");
   lines.push("");
+  lines.push("## Folder Coverage");
+  lines.push("");
+  lines.push("The selected parent folder is shown as `.`. All other rows are recursively discovered subfolders.");
+  lines.push("");
+  lines.push("| Folder | Reviewable files | ");
+  lines.push("| --- | ---: |");
+  for (const item of inventory.folders) {
+    lines.push(`| ${markdownCell(item.folder)} | ${item.count} |`);
+  }
+  if (!inventory.folders.length) lines.push("| . | 0 |");
+  lines.push("");
   lines.push("## Source");
   lines.push("");
-  lines.push("- Data source: local folder selected in the app.");
+  lines.push("- Data source: selected local parent folder plus all recursively discovered subfolders, excluding generated/dependency folders listed by the scanner.");
   lines.push("- Review method: deterministic static scan for common security, reliability, dependency, deployment, and repository hygiene signals.");
   lines.push("- Secret handling: source snippets and detected secret values are not copied into this report.");
   lines.push("- GitHub token use: no token value is written to disk or report output. If GitHub is used later, the token should be read from Windows Credential Manager.");
@@ -4484,19 +5102,34 @@ async function reviewDeployedCode(body) {
   const generatedAt = new Date();
   const limitations = [];
   const config = await getClientEnvironmentConfig(client);
-  const [files, git] = await Promise.all([
+  const [scan, git] = await Promise.all([
     walkCodeReviewFiles(sourceFolder, limitations),
     collectGitMetadata(sourceFolder),
   ]);
+  const { files, folders } = scan;
 
   const findings = [];
+  const pluginLogic = [];
   const fileTextByPath = new Map();
   for (const file of files) {
     const text = await readCodeReviewText(file, limitations);
     fileTextByPath.set(file.relativePath, text);
     analyzeCodeFile(file, text, findings);
+    const detectedPluginLogic = detectDataversePluginLogic(file, text);
+    if (detectedPluginLogic) pluginLogic.push(detectedPluginLogic);
+  }
+  pluginLogic.push(...findCalledPluginLogic(files, fileTextByPath, pluginLogic));
+  for (const item of pluginLogic) {
+    item.pseudoFlow = buildPluginPseudoFlow(item, fileTextByPath.get(item.file) || "");
   }
   const projectProfile = detectCodeReviewProject(sourceFolder, files, fileTextByPath, findings);
+  if (pluginLogic.length) {
+    projectProfile.projectTypes.push("Dataverse / Dynamics 365 plug-ins");
+    projectProfile.projectTypes = [...new Set(projectProfile.projectTypes)].sort((a, b) => a.localeCompare(b));
+    projectProfile.frameworks.push("Microsoft.Xrm.Sdk");
+    projectProfile.frameworks = [...new Set(projectProfile.frameworks)].sort((a, b) => a.localeCompare(b));
+  }
+  pluginLogic.sort((a, b) => a.file.localeCompare(b.file));
   findings.sort((a, b) => codeSeverityRank(a.severity) - codeSeverityRank(b.severity)
     || String(a.file).localeCompare(String(b.file))
     || Number(a.line || 0) - Number(b.line || 0)
@@ -4504,6 +5137,11 @@ async function reviewDeployedCode(body) {
 
   const totals = {
     filesScanned: files.length,
+    foldersScanned: folders.length,
+    parentFilesScanned: files.filter(file => !file.relativePath.includes("/")).length,
+    nestedFilesScanned: files.filter(file => file.relativePath.includes("/")).length,
+    csharpFilesScanned: files.filter(file => file.extension === ".cs").length,
+    pluginLogicFiles: pluginLogic.length,
     findings: findings.length,
     highFindings: findings.filter(finding => finding.severity === "High").length,
     mediumFindings: findings.filter(finding => finding.severity === "Medium").length,
@@ -4511,6 +5149,7 @@ async function reviewDeployedCode(body) {
   };
   const inventory = {
     extensions: codeReviewExtensionInventory(files),
+    folders: codeReviewFolderInventory(files, folders),
   };
 
   const reportDir = path.join(getClientPath(client), "markdown", "_code-review", slugify(path.basename(sourceFolder) || "selected-folder"));
@@ -4524,6 +5163,7 @@ async function reviewDeployedCode(body) {
     git,
     github: config.github,
     inventory,
+    pluginLogic,
     findings,
     totals,
     limitations,
@@ -4542,10 +5182,11 @@ async function reviewDeployedCode(body) {
     git,
     github: config.github,
     inventory,
+    pluginLogic,
     findings,
     totals,
     limitations,
-    message: `Reviewed ${files.length} file(s) and found ${findings.length} finding(s).`,
+    message: `Reviewed ${files.length} file(s) across ${folders.length} folder(s), detected ${pluginLogic.length} Dataverse plug-in/supporting C# file(s), and found ${findings.length} finding(s).`,
   };
 }
 
@@ -6769,6 +7410,7 @@ async function serveOutputFile(req, res) {
 }
 
 async function handleApi(req, res, pathname) {
+  const parsed = new URL(req.url, `http://${req.headers.host || "localhost"}`);
   if (req.method === "GET" && pathname === "/api/clients") {
     sendJson(res, 200, { clients: await listClients() });
     return;
@@ -6777,24 +7419,45 @@ async function handleApi(req, res, pathname) {
     sendJson(res, 200, { skills: await listSkills() });
     return;
   }
-  if (req.method === "GET" && pathname === "/api/powerplatform/solutions") {
-    const parsed = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+  if (req.method === "GET" && pathname === "/api/powerplatform/auth/status") {
     const client = parsed.searchParams.get("client") || "";
-    sendJson(res, 200, { solutions: await listSolutionsForClient(client) });
+    sendJson(res, 200, await getUserAuthenticationStatus(client));
+    return;
+  }
+  if (req.method === "POST" && pathname === "/api/powerplatform/auth/sign-in") {
+    const body = await readBody(req);
+    sendJson(res, 200, await startUserAuthentication(body.client || ""));
+    return;
+  }
+  if (req.method === "POST" && pathname === "/api/powerplatform/auth/sign-out") {
+    const body = await readBody(req);
+    sendJson(res, 200, await signOutUserAuthentication(body.client || ""));
+    return;
+  }
+  if (req.method === "GET" && pathname === "/api/powerplatform/solutions") {
+    const client = parsed.searchParams.get("client") || "";
+    const authMethod = normalizeAuthMethod(parsed.searchParams.get("authMethod"));
+    const solutions = await authRequestContext.run({ authMethod }, () => listSolutionsForClient(client));
+    sendJson(res, 200, { solutions });
     return;
   }
   if (req.method === "GET" && pathname === "/api/powerplatform/apps") {
-    const parsed = new URL(req.url, `http://${req.headers.host || "localhost"}`);
     const client = parsed.searchParams.get("client") || "";
-    sendJson(res, 200, { apps: await listAppsForClient(client) });
+    const authMethod = normalizeAuthMethod(parsed.searchParams.get("authMethod"));
+    const apps = await authRequestContext.run({ authMethod }, () => listAppsForClient(client));
+    sendJson(res, 200, { apps });
     return;
   }
   if (req.method === "POST" && pathname === "/api/skills/run") {
-    sendJson(res, 200, await runSkill(await readBody(req)));
+    const body = await readBody(req);
+    const result = await authRequestContext.run({ authMethod: normalizeAuthMethod(body.authMethod) }, () => runSkill(body));
+    sendJson(res, 200, result);
     return;
   }
   if (req.method === "POST" && pathname === "/api/powerplatform/flow-health") {
-    sendJson(res, 200, await generateFlowHealth(await readBody(req)));
+    const body = await readBody(req);
+    const result = await authRequestContext.run({ authMethod: normalizeAuthMethod(body.authMethod) }, () => generateFlowHealth(body));
+    sendJson(res, 200, result);
     return;
   }
   if (req.method === "GET" && pathname === "/api/outputs/file") {

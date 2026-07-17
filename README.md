@@ -66,6 +66,13 @@ http://127.0.0.1:4785
 
 The app discovers clients under `client-folder/`, then discovers environments from folders that contain a `.env` file. A single-environment client can use `client-folder/<client>/.env`; a multi-environment client can use `client-folder/<client>/<environment>/.env`. The environment selector uses the name of the folder that contains the `.env` file.
 
+For live Dataverse skills, the app offers two authentication methods:
+
+- **App Registration** uses the configured application identity and reads its secret from Windows Credential Manager.
+- **Microsoft user sign-in** displays a device code and opens Microsoft's sign-in page. The user enters their username, password, and MFA only with Microsoft; Assurance never receives or stores the password. Tokens are encrypted in the local MSAL cache shared with the Power Platform CLI.
+
+For delegated sign-in, configure `PP_USER_CLIENT_ID` with a public-client App Registration that has delegated Dataverse access and public client flows enabled. It must be separate from a confidential `PP_CLIENT_ID` that uses a client secret. Only the public client ID is stored; Assurance never asks for or stores a user password or a secret for this flow.
+
 For Azure hosting, Microsoft Entra authentication, app-side authorization, Key Vault, and report storage guidance, see [AZURE_HOSTING_AND_SECURITY.md](AZURE_HOSTING_AND_SECURITY.md). Starter Bicep templates are in [infra/](infra/).
 
 Current app skills:
@@ -79,7 +86,7 @@ Current app skills:
 | `reviewSolutionForms` | Outputs a form customisation review for out-of-the-box Dataverse tables in a selected solution, classifying custom forms and managed OOTB forms. |
 | `documentSolutionJavaScript` | Documents custom or unmanaged JavaScript web resources in a selected solution, including detected functions and where they are applied to table forms. |
 | `reviewSolutionPluginAssemblies` | Outputs a report of plug-in assemblies, plug-in types, registered steps, messages, impacted Dataverse tables, filtering fields, and plug-in image fields. |
-| `reviewDeployedCode` | Reviews a selected local deployed code folder and reports project inventory, git metadata, common security risks, deployment hygiene, dependency repeatability, and maintainability findings. |
+| `reviewDeployedCode` | Recursively reviews the selected parent code folder and its source subfolders, discovers nested Dataverse plug-in entry points and supporting C# business logic, and reports plain-English pseudo-flows, messages, stages, tables, fields, SDK operations, folder coverage, project inventory, git metadata, and prioritised findings. |
 | `assessDynamicsAppCustomisation` | Outputs a report of customisation layered on top of a Dynamics 365 model-driven app, using selected app, solution, and optional offline package evidence. |
 
 For skills that support local packages, choose `Local solution ZIP/folder` as the solution source and enter either the exported `.zip` path or the extracted folder path. ZIP files are expanded under the selected client's `.local-solution-cache` folder. Offline package analysis cannot read Dataverse dependencies, run history, live app membership, or enriched metadata that is not present in the exported package.
@@ -107,6 +114,8 @@ notepad client-folder\contoso\Dev\.env
 Only fill in sections relevant to that client. Unused variables are harmlessly ignored.
 
 For Power Platform / Dataverse clients, fill in `PP_ENVIRONMENT_URL`, `PP_CLIENT_ID`, and `PP_TENANT_ID`. `PP_TENANT_ID` is a non-secret identifier and should be stored in the client `.env` file so tools do not need to discover it from the Dataverse API.
+
+To enable Microsoft user sign-in, also set `PP_USER_CLIENT_ID` to the public-client App Registration ID used for delegated authentication. Do not add a username or password to `.env`.
 
 For GitHub-backed code review context, fill in `GITHUB_HOST`, `GITHUB_OWNER`, and optionally `GITHUB_REPO`. Store the GitHub token separately in Windows Credential Manager as `Assurance/<client>/github` or `Assurance/<client>/<environment>/github` for environment folders. Use a fine-grained GitHub PAT with read-only `Metadata` and `Contents` access.
 

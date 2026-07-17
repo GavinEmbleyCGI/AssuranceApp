@@ -22,6 +22,28 @@
           <select id="clientSelect"></select>
           <label for="environmentSelect">Environment</label>
           <select id="environmentSelect"></select>
+          <div id="authenticationPanel" class="authentication-panel" hidden>
+            <label for="authenticationMethod">Dataverse authentication</label>
+            <select id="authenticationMethod">
+              <option value="appreg">App Registration</option>
+              <option value="user">Microsoft user sign-in</option>
+            </select>
+            <div id="userAuthenticationArea" class="user-authentication-area" hidden>
+              <p class="auth-note">Your username, password, and MFA are entered only on Microsoft's sign-in page. Assurance never receives or stores your password or uses the App Registration secret for this sign-in.</p>
+              <p id="userAuthenticationStatus" class="auth-status">Not signed in.</p>
+              <div class="auth-actions">
+                <button id="signInUser" type="button">Sign in with Microsoft</button>
+                <button id="signOutUser" class="secondary-button" type="button" hidden>Sign out</button>
+              </div>
+              <div id="deviceCodeArea" class="device-code-area" hidden>
+                <span>Microsoft sign-in code</span>
+                <strong id="deviceCodeValue"></strong>
+                <a id="deviceCodeLink" href="https://microsoft.com/devicelogin" target="_blank" rel="noopener">Open Microsoft sign-in</a>
+                <button id="copyDeviceCode" class="secondary-button" type="button">Copy code</button>
+                <small id="deviceCodeMessage"></small>
+              </div>
+            </div>
+          </div>
           <dl id="clientFacts" class="facts"></dl>
         </section>
       </aside>
